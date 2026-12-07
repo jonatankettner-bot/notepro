@@ -118,6 +118,12 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   Handles and the pen (owner's rule, lessons 2026-12, NoteCanvasView "pending grab"): with an ink tool the pen
   on a handle / selected item starts writing; it grabs only after resting `GRAB_MS` (300 ms), a tap leaves no
   dot. A finger grabs at once. The S Pen button (and the eraser tool) always erases, even on a handle.
+  Line / arrow tool (lessons round 2): `LineShape` has `kind` (straight / elbow / curved), `startEnd` / `endEnd`
+  (`LineEnd`: none, open arrow, filled triangle, circle, diamond; filled marks are traced as shrinking rings,
+  so the whole line stays ONE ink stroke) and a middle handle (bends a straight line into a curve; slides the
+  elbow). Shapes popover → "קו / חץ" panel (prefs `line.kind`, `line.se`, `line.ee`); "צייר קו בעט" sets
+  `NoteCanvasView.lineTool`: each pen drag draws one line until another tool is picked. Changing the style
+  while a line shows its handles restyles it (`restyleEditedLine`). Every shape has an `id` (JSON "id").
 - `Items.kt` — page items under the ink: pictures (gallery / camera, copied into notes/<id>/media/,
   ≤2048 px, EXIF-upright), stickers (emoji in 4 topics, drawn as bitmaps) and sticky notes (coloured card
   with text). Saved in notes/<id>/items.json. On the canvas (NoteCanvasView "page items"): a finger tap

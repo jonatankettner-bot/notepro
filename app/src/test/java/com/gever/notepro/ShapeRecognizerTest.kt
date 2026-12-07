@@ -154,14 +154,34 @@ class ShapeRecognizerTest {
         }
     }
 
-    @Test fun arrowJsonRoundTrip() {
-        val a = LineShape(1f, 2f, 300f, 4f, 50f)
-        // org.json is stubbed in unit tests, so check the fields the JSON carries instead.
+    @Test fun lineToolGeometry() {
+        val a = LineShape(100f, 100f, 400f, 100f, 50f)
+        assertEquals(LineEnd.ARROW, a.endEnd)
         val c = a.copy() as LineShape
-        assertEquals(50f, c.head, 0f)
-        val b = a.barbs()
-        assertTrue(abs(hypot(b[0] - 300f, b[1] - 4f) - 50f) < 0.5f)
-        assertTrue(b[0] < 300f && b[2] < 300f)       // both barbs lean back toward the tail
+        assertEquals(50f, c.head, 0f); assertEquals(a.id, c.id)
+        // middle handle bends a straight line into a curve that passes through it, and back
+        a.moveHandle(2, 250f, 40f)
+        assertEquals(LineKind.CURVED, a.kind)
+        val m = a.mid(); assertEquals(250f, m[0], 0.5f); assertEquals(40f, m[1], 0.5f)
+        val p = a.path(); val half = p.size / 2 / 2
+        assertTrue(hypot(p[2 * half] - 250f, p[2 * half + 1] - 40f) < 3f)
+        a.moveHandle(2, 250f, 101f)
+        assertEquals(LineKind.STRAIGHT, a.kind)
+        // elbow: 4 corners in, the middle part slides with the middle handle
+        val e = LineShape(100f, 100f, 400f, 300f, kind = LineKind.ELBOW)
+        e.moveHandle(2, 160f, 0f)
+        assertEquals(0.2f, e.elbowF, 0.01f)
+        val ep = e.path()
+        assertEquals(100f, ep[0], 0f); assertEquals(300f, ep[ep.size - 1], 0f)
+        // every end mark keeps the outline one continuous path that still starts / ends at the line ends
+        for (end in 0..4) {
+            val l = LineShape(100f, 100f, 400f, 100f, startEnd = end, endEnd = end)
+            val o = l.outline(4f)
+            assertTrue(o.size > 4)
+            var maxJump = 0f
+            var i = 2; while (i < o.size) { maxJump = maxOf(maxJump, hypot(o[i] - o[i - 2], o[i + 1] - o[i - 1])); i += 2 }
+            assertTrue("end $end jump $maxJump", maxJump <= 8.01f)
+        }
     }
 
     /** Same strokes with other noise and at other zoom levels: count how many come out right. */

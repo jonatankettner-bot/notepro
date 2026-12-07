@@ -63,7 +63,9 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
 
     // ---- settings driven by the toolbar ----
     var tool = Tool.PEN
-        set(v) { field = v; exitEdit(); deselectItem() }
+        set(v) { field = v; exitEdit(); deselectItem(); lineTool = null }
+    /** The line / arrow tool: while set, a pen drag draws this kind of line from point to point. */
+    var lineTool: LineShape? = null
     var penColor = 0xFF1F1F24.toInt()
     var penSize = 4f
     var hlColor = 0x66FFE14D
@@ -367,6 +369,16 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         if (tool == Tool.LASSO && !button) { lassoActive = true; lassoDown(e.getX(idx), e.getY(idx)); return }
         erasing = tool == Tool.ERASER || button
         eraseFromTool = tool == Tool.ERASER && !button
+        val lt = lineTool
+        if (!erasing && lt != null) {      // line tool: drag the new line's end until the pen lifts
+            val w = toWorld(e.getX(idx), e.getY(idx))
+            val sh = lt.copy() as LineShape
+            sh.id = Shape.newId(); sh.x1 = w[0]; sh.y1 = w[1]; sh.x2 = w[0]; sh.y2 = w[1]
+            strokeBrush = brush(); livePressure = 0.6f
+            live = sh; dragH = 1; dragOffX = 0f; dragOffY = 0f
+            targets = collectTargets(null)
+            return
+        }
         if (erasing) { erasedNow.clear(); addedNow.clear(); eraseAt(e.getX(idx), e.getY(idx)) }
         else {
             predictor.record(e)
@@ -793,6 +805,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     /** Pen lifted after a snap: the shape becomes a stroke and keeps its handles for editing. */
     private fun commitLive() {
         val sh = live ?: return
+        if (sh is LineShape && kotlin.math.hypot(sh.x2 - sh.x1, sh.y2 - sh.y1) < 10 * u) { cancelLive(); return }   // a tap, not a line
         live = null; preview = null; guides.clear(); magnet = null; dragH = NO_DRAG
         val st = strokeOf(sh, strokeBrush ?: brush(), livePressure)
         if (st != null) {
@@ -809,6 +822,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     private fun strokeOf(sh: Shape, brush0: Brush, pressure: Float): Stroke? = runCatching {
         // Same look as the pen, but without input smoothing: it bent the start of perfect circles.
         val brush = Brush.createWithColorIntArgb(Families.exact(brush0.family), brush0.colorIntArgb, brush0.size, brush0.epsilon)
+        if (sh is LineShape) sh.fillWidth = brush0.size
         val o = sh.outline(4f)
         val batch = MutableStrokeInputBatch(); val p = StrokeInput()
         val unitCm = s / (resources.displayMetrics.xdpi / 2.54f)
@@ -934,6 +948,26 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         return false
     }
 
+    /** Replaces the shape that shows its handles by a changed copy (one undo step). */
+    fun changeEditedShape(change: (Shape) -> Unit) {
+        if (dragStroke != null) return
+        val st = editStroke ?: return; val sh = editShape?.copy() ?: return
+        val idx = strokes.indexOf(st); if (idx < 0) return
+        change(sh)
+        val nst = strokeOf(sh, st.brush, pressureOf(st)) ?: return
+        strokes[idx] = nst; shapes[nst] = sh.copy()
+        push(Act.Edit(listOf(st to idx), listOf(nst)))
+        editStroke = nst; editShape = sh
+        layer.invalidate()
+    }
+
+    /** The line tool's kind / end marks applied to the line that shows its handles, if any. */
+    fun restyleEditedLine(style: LineShape) {
+        if (editShape !is LineShape) { lineTool?.let { lineTool = style }; return }
+        changeEditedShape { (it as LineShape).apply { kind = style.kind; startEnd = style.startEnd; endEnd = style.endEnd } }
+        lineTool?.let { lineTool = style }
+    }
+
     /** Hides the shape handles (another touch, tool change, undo ...). */
     fun exitEdit() {
         if (dragStroke != null) editEnd()
@@ -947,7 +981,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         guides.clear(); magnet = null
         // 1) a magnet point wins, 2) for lines an angle (level, upright, 45°, parallel), 3) else alignment.
         magnetPoint(x0, y0)?.let { magnet = it; sh.moveHandle(i, it[0], it[1]); return }
-        if (sh is LineShape) angleSnap(sh, i, x0, y0)?.let { sh.moveHandle(i, it[0], it[1]); return }
+        if (sh is LineShape && i < 2 && sh.kind == LineKind.STRAIGHT) angleSnap(sh, i, x0, y0)?.let { sh.moveHandle(i, it[0], it[1]); return }
+        if (sh is LineShape && i >= 2) { sh.moveHandle(i, x0, y0); return }      // the middle handle: no point snapping
         val p = snapPoint(x0, y0)
         sh.moveHandle(i, p[0], p[1])
     }

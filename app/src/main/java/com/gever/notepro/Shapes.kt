@@ -66,6 +66,8 @@ private fun centroid(p: FloatArray): FloatArray {
  * All coordinates are page units.
  */
 sealed class Shape {
+    /** Stable id, so connectors can find the shapes they join (saved as "id"). */
+    var id: Long = newId()
     abstract val name: String
     abstract val closed: Boolean
     /** The special variant (circle, square, regular polygon): guide lines are drawn solid. */
@@ -98,62 +100,232 @@ sealed class Shape {
     }
 
     companion object {
+        private var lastId = 0L
+        /** Unique enough: time based, strictly increasing within a run. */
+        fun newId(): Long { val t = System.currentTimeMillis() * 1000; lastId = if (t > lastId) t else lastId + 1; return lastId }
+
         fun fromJson(o: JSONObject): Shape? = runCatching {
             val a = o.getJSONArray("p"); val p = FloatArray(a.length()) { a.getDouble(it).toFloat() }
             when (o.getString("t")) {
-                "line" -> LineShape(p[0], p[1], p[2], p[3], if (p.size > 4) p[4] else 0f)
+                "line" -> LineShape.fromJson(o, p)
                 "ellipse" -> EllipseShape(p[0], p[1], p[2], p[3], p[4])
                 "rect" -> RectShape(p[0], p[1], p[2], p[3], p[4])
                 "regular" -> RegularShape(o.getInt("n"), p[0], p[1], p[2], p[3])
                 "poly" -> PolyShape(p, o.getBoolean("c"), o.optString("name", ""))
                 else -> null
-            }
+            }?.also { if (o.has("id")) it.id = o.getLong("id") }
         }.getOrNull()
 
         internal fun json(t: String, p: FloatArray) = JSONObject().put("t", t).put("p", JSONArray().apply { for (v in p) put(v.toDouble()) })
     }
 }
 
-/** A straight line; with [head] > 0 it is an arrow pointing at (x2, y2) with an open "V" head [head] long. */
-class LineShape(var x1: Float, var y1: Float, var x2: Float, var y2: Float, var head: Float = 0f) : Shape() {
+/** Line ends of the line / arrow tool (lessons 2026-12, like Notability's endpoints). */
+object LineEnd { const val NONE = 0; const val ARROW = 1; const val TRIANGLE = 2; const val CIRCLE = 3; const val DIAMOND = 4 }
+/** Line kinds: straight, elbow (90° connector with rounded corners), curved (bent by the middle handle). */
+object LineKind { const val STRAIGHT = 0; const val ELBOW = 1; const val CURVED = 2 }
+
+/**
+ * A line from (x1, y1) to (x2, y2): straight, elbow or curved, with an optional mark at each end (open arrow,
+ * filled triangle, circle, diamond) [head] long. Handles: start, end, middle (bends a straight line into a curve,
+ * slides the middle part of an elbow). A connector also remembers the shapes it joins ([fromId], [toId]).
+ */
+class LineShape(
+    var x1: Float, var y1: Float, var x2: Float, var y2: Float, head0: Float = 0f,
+    var kind: Int = LineKind.STRAIGHT, var startEnd: Int = LineEnd.NONE, var endEnd: Int = if (head0 > 0f) LineEnd.ARROW else LineEnd.NONE,
+) : Shape() {
+    /** Size of the end marks. 0 = automatic (from the length). */
+    var head = head0
+    /** CURVED: sideways offset of the middle point, as a fraction of the length (+ = left of start->end). */
+    var bend = 0f
+    /** ELBOW: where the middle part sits, 0..1 from start to end. */
+    var elbowF = 0.5f
+    /** Pen width, so filled ends are filled densely. Not saved. */
+    var fillWidth = 3f
+    /** Connector: ids of the shapes at its ends and their sides (0 right, 1 bottom, 2 left, 3 top), or 0 / -1. */
+    var fromId = 0L; var fromSide = -1; var toId = 0L; var toSide = -1
+
     override val name get() = when {
-        head > 0f -> "חץ"
+        startEnd != LineEnd.NONE || endEnd != LineEnd.NONE -> "חץ"
+        kind == LineKind.ELBOW -> "קו מרפקי"
+        kind == LineKind.CURVED -> "קו מעוגל"
         abs(y1 - y2) < 0.01f -> "קו אופקי"; abs(x1 - x2) < 0.01f -> "קו אנכי"; else -> "קו ישר"
     }
     override val closed get() = false
     override val rotatable get() = false
-    override fun copy() = LineShape(x1, y1, x2, y2, head)
+    override fun copy() = LineShape(x1, y1, x2, y2, head, kind, startEnd, endEnd).also {
+        it.bend = bend; it.elbowF = elbowF; it.fillWidth = fillWidth
+        it.fromId = fromId; it.fromSide = fromSide; it.toId = toId; it.toSide = toSide; it.id = id
+    }
+
+    private fun len() = hypot(x2 - x1, y2 - y1).coerceAtLeast(1e-3f)
+    /** The end marks' size: as set, but never more than 40% of the line. */
+    fun headSize(): Float { val l = len(); val h = if (head > 0f) head else (0.12f * l).coerceIn(18f, 50f); return min(h, 0.4f * l) }
+
+    private fun elbowHorizontal() = abs(x2 - x1) >= abs(y2 - y1)
+
+    /** The line itself as a polyline (no end marks). */
+    fun path(): FloatArray = when (kind) {
+        LineKind.CURVED -> {
+            val l = len(); val nx = -(y2 - y1) / l; val ny = (x2 - x1) / l
+            val mx = (x1 + x2) / 2 + nx * bend * l; val my = (y1 + y2) / 2 + ny * bend * l
+            val cx = 2 * mx - (x1 + x2) / 2; val cy = 2 * my - (y1 + y2) / 2      // the curve passes through (mx, my)
+            val n = 40
+            FloatArray(2 * (n + 1)) { i ->
+                val t = (i / 2) / n.toFloat(); val a = (1 - t) * (1 - t); val b = 2 * (1 - t) * t; val c = t * t
+                if (i % 2 == 0) a * x1 + b * cx + c * x2 else a * y1 + b * cy + c * y2
+            }
+        }
+        LineKind.ELBOW -> {
+            val pts = if (elbowHorizontal()) { val ex = x1 + elbowF * (x2 - x1); floatArrayOf(x1, y1, ex, y1, ex, y2, x2, y2) }
+                      else { val ey = y1 + elbowF * (y2 - y1); floatArrayOf(x1, y1, x1, ey, x2, ey, x2, y2) }
+            roundCorners(pts, 14f)
+        }
+        else -> floatArrayOf(x1, y1, x2, y2)
+    }
+
     override fun outline(step: Float): FloatArray {
-        if (head <= 0f) return densify(floatArrayOf(x1, y1, x2, y2), false, step)
-        val b = barbs()
-        // tail -> tip -> barb 1, back to the tip -> barb 2: one stroke, like drawing it by hand.
-        return densify(floatArrayOf(x1, y1, x2, y2, b[0], b[1], x2, y2, b[2], b[3]), false, step)
+        val p = path()
+        val h = headSize()
+        val out = ArrayList<Float>()
+        // Start mark first (it ends where the line starts), then the line, then the end mark: one continuous stroke.
+        if (startEnd != LineEnd.NONE) {
+            val ux = p[0] - p[2]; val uy = p[1] - p[3]; val ul = hypot(ux, uy).coerceAtLeast(1e-3f)
+            for (v in endMark(startEnd, p[0], p[1], ux / ul, uy / ul, h)) out += v
+        }
+        for (v in p) out += v
+        if (endEnd != LineEnd.NONE) {
+            val n = p.size
+            val ux = p[n - 2] - p[n - 4]; val uy = p[n - 1] - p[n - 3]; val ul = hypot(ux, uy).coerceAtLeast(1e-3f)
+            for (v in endMark(endEnd, p[n - 2], p[n - 1], ux / ul, uy / ul, h)) out += v
+        }
+        return densify(out.toFloatArray(), false, step)
     }
-    /** The two ends of the arrow head (x,y,x,y). The head never takes more than 45% of the line. */
-    fun barbs(): FloatArray {
-        val len = hypot(x2 - x1, y2 - y1).coerceAtLeast(1e-3f)
-        val h = min(head, 0.45f * len)
-        val ux = (x1 - x2) / len; val uy = (y1 - y2) / len          // from the tip back toward the tail
+
+    /** A mark at tip (tx, ty) pointing along (ux, uy), traced from the tip and back to it. */
+    private fun endMark(type: Int, tx: Float, ty: Float, ux: Float, uy: Float, h: Float): FloatArray {
         val c = cos(ARROW_HALF_ANGLE); val s = sin(ARROW_HALF_ANGLE)
-        return floatArrayOf(x2 + h * (ux * c - uy * s), y2 + h * (ux * s + uy * c), x2 + h * (ux * c + uy * s), y2 + h * (-ux * s + uy * c))
+        val bx = -ux; val by = -uy                 // back toward the line
+        val b1x = tx + h * (bx * c - by * s); val b1y = ty + h * (bx * s + by * c)
+        val b2x = tx + h * (bx * c + by * s); val b2y = ty + h * (-bx * s + by * c)
+        val step = max(fillWidth * 0.7f, 1f)
+        return when (type) {
+            LineEnd.ARROW -> floatArrayOf(tx, ty, b1x, b1y, tx, ty, b2x, b2y, tx, ty)
+            LineEnd.TRIANGLE -> fillPolygon(floatArrayOf(tx, ty, b1x, b1y, b2x, b2y), step)
+            LineEnd.DIAMOND -> {
+                val px = -uy; val py = ux; val w = 0.32f * h
+                fillPolygon(floatArrayOf(tx, ty, tx + bx * h / 2 + px * w, ty + by * h / 2 + py * w, tx + bx * h, ty + by * h,
+                    tx + bx * h / 2 - px * w, ty + by * h / 2 - py * w), step)
+            }
+            LineEnd.CIRCLE -> {
+                val r = 0.3f * h; val cx = tx + bx * r; val cy = ty + by * r     // the circle touches the tip
+                val out = ArrayList<Float>(); out += tx; out += ty
+                var rr = r
+                while (rr > 0f) {
+                    val n = 28
+                    for (i in 0..n) { val a = atan2(ty - cy, tx - cx) + TAU * i / n; out += cx + rr * cos(a); out += cy + rr * sin(a) }
+                    rr -= step
+                }
+                out += cx; out += cy; out += tx; out += ty
+                out.toFloatArray()
+            }
+            else -> floatArrayOf(tx, ty)
+        }
     }
-    override fun handles() = floatArrayOf(x1, y1, x2, y2)
-    override fun moveHandle(i: Int, x: Float, y: Float) { if (i == 0) { x1 = x; y1 = y } else { x2 = x; y2 = y } }
+
+    override fun handles(): FloatArray { val m = mid(); return floatArrayOf(x1, y1, x2, y2, m[0], m[1]) }
+
+    /** The middle handle: halfway along the curve / the middle part of the elbow. */
+    fun mid(): FloatArray = when (kind) {
+        LineKind.ELBOW -> if (elbowHorizontal()) floatArrayOf(x1 + elbowF * (x2 - x1), (y1 + y2) / 2) else floatArrayOf((x1 + x2) / 2, y1 + elbowF * (y2 - y1))
+        else -> { val l = len(); floatArrayOf((x1 + x2) / 2 - (y2 - y1) / l * bend * l, (y1 + y2) / 2 + (x2 - x1) / l * bend * l) }
+    }
+
+    override fun moveHandle(i: Int, x: Float, y: Float) {
+        when (i) {
+            0 -> { x1 = x; y1 = y }
+            1 -> { x2 = x; y2 = y }
+            else -> when (kind) {
+                LineKind.ELBOW -> elbowF = if (elbowHorizontal()) ((x - x1) / (x2 - x1).let { if (abs(it) < 1e-3f) 1e-3f else it }).coerceIn(0f, 1f)
+                                           else ((y - y1) / (y2 - y1).let { if (abs(it) < 1e-3f) 1e-3f else it }).coerceIn(0f, 1f)
+                else -> {
+                    val l = len()
+                    bend = ((x - (x1 + x2) / 2) * -(y2 - y1) / l + (y - (y1 + y2) / 2) * (x2 - x1) / l) / l
+                    if (abs(bend) < 0.02f) bend = 0f                  // back to straight
+                    kind = if (bend == 0f) LineKind.STRAIGHT else LineKind.CURVED
+                }
+            }
+        }
+    }
     override fun transform(ax: Float, ay: Float, k: Float, dx: Float, dy: Float) {
         x1 = ax + (x1 - ax) * k + dx; y1 = ay + (y1 - ay) * k + dy; x2 = ax + (x2 - ax) * k + dx; y2 = ay + (y2 - ay) * k + dy
         head *= k
     }
     override fun rotate(a: Float, cx: Float, cy: Float) { val p = floatArrayOf(x1, y1, x2, y2); rotatePts(p, a, cx, cy); x1 = p[0]; y1 = p[1]; x2 = p[2]; y2 = p[3] }
     override fun center() = floatArrayOf((x1 + x2) / 2, (y1 + y2) / 2)
-    override fun edges() = floatArrayOf(x1, y1, x2, y2)
-    override fun toJson() = json("line", if (head > 0f) floatArrayOf(x1, y1, x2, y2, head) else floatArrayOf(x1, y1, x2, y2))
+    override fun keyPoints() = floatArrayOf(x1, y1, x2, y2) + center()
+    override fun edges() = if (kind == LineKind.STRAIGHT) floatArrayOf(x1, y1, x2, y2) else FloatArray(0)
+    override fun toJson(): JSONObject = json("line", floatArrayOf(x1, y1, x2, y2, head)).apply {
+        if (kind != LineKind.STRAIGHT) put("k", kind)
+        if (bend != 0f) put("bend", bend.toDouble())
+        if (elbowF != 0.5f) put("f", elbowF.toDouble())
+        put("se", startEnd); put("ee", endEnd)
+        if (fromId != 0L) { put("a", fromId); put("as", fromSide) }
+        if (toId != 0L) { put("b", toId); put("bs", toSide) }
+        put("id", id)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject, p: FloatArray): LineShape {
+            val head = if (p.size > 4) p[4] else 0f
+            // Before the line tool, a head meant an open arrow at the end.
+            val l = LineShape(p[0], p[1], p[2], p[3], head, o.optInt("k", 0), o.optInt("se", 0),
+                o.optInt("ee", if (head > 0f) LineEnd.ARROW else LineEnd.NONE))
+            l.bend = o.optDouble("bend", 0.0).toFloat(); l.elbowF = o.optDouble("f", 0.5).toFloat()
+            l.fromId = o.optLong("a", 0L); l.fromSide = o.optInt("as", -1); l.toId = o.optLong("b", 0L); l.toSide = o.optInt("bs", -1)
+            return l
+        }
+    }
+}
+
+/** Polyline with its corners rounded by radius [r] (each corner replaced by a small quadratic curve). */
+private fun roundCorners(v: FloatArray, r: Float): FloatArray {
+    val n = v.size / 2
+    if (n < 3) return v
+    val out = ArrayList<Float>(); out += v[0]; out += v[1]
+    for (i in 1 until n - 1) {
+        val px = v[2 * i - 2]; val py = v[2 * i - 1]; val cx = v[2 * i]; val cy = v[2 * i + 1]; val nx = v[2 * i + 2]; val ny = v[2 * i + 3]
+        val l1 = hypot(cx - px, cy - py); val l2 = hypot(nx - cx, ny - cy)
+        val rr = min(r, min(l1, l2) / 2)
+        if (rr < 0.5f) { out += cx; out += cy; continue }
+        val ax = cx + (px - cx) / l1 * rr; val ay = cy + (py - cy) / l1 * rr
+        val bx = cx + (nx - cx) / l2 * rr; val by = cy + (ny - cy) / l2 * rr
+        for (k in 0..6) { val t = k / 6f; val a = (1 - t) * (1 - t); val b = 2 * (1 - t) * t; val c = t * t
+            out += a * ax + b * cx + c * bx; out += a * ay + b * cy + c * by }
+    }
+    out += v[2 * n - 2]; out += v[2 * n - 1]
+    return out.toFloatArray()
+}
+
+/** Fills a polygon with one continuous pen path: shrinking rings toward its centre, starting and ending at vertex 0. */
+private fun fillPolygon(v: FloatArray, step: Float): FloatArray {
+    val n = v.size / 2; val c = centroid(v)
+    var maxR = 0f; for (i in 0 until n) maxR = max(maxR, hypot(v[2 * i] - c[0], v[2 * i + 1] - c[1]))
+    val rings = max(1, (maxR / step).toInt())
+    val out = ArrayList<Float>()
+    for (r in 0 until rings) {
+        val k = 1f - r / rings.toFloat()
+        for (i in 0..n) { val j = i % n; out += c[0] + (v[2 * j] - c[0]) * k; out += c[1] + (v[2 * j + 1] - c[1]) * k }
+    }
+    out += c[0]; out += c[1]; out += v[0]; out += v[1]
+    return out.toFloatArray()
 }
 
 class EllipseShape(var cx: Float, var cy: Float, var rx: Float, var ry: Float, var rot: Float) : Shape() {
     override val name get() = if (perfect) "עיגול" else "אליפסה"
     override val closed get() = true
     override val perfect get() = abs(rx - ry) < 0.01f * max(rx, ry) + 0.01f
-    override fun copy() = EllipseShape(cx, cy, rx, ry, rot)
+    override fun copy() = EllipseShape(cx, cy, rx, ry, rot).also { it.id = id }
     override fun outline(step: Float): FloatArray {
         val per = (PI * (3 * (rx + ry) - sqrt((3 * rx + ry) * (rx + 3 * ry)))).toFloat()
         val n = (per / step).toInt().coerceIn(48, 400)
@@ -183,14 +355,14 @@ class EllipseShape(var cx: Float, var cy: Float, var rx: Float, var ry: Float, v
     override fun rotate(a: Float, cx: Float, cy: Float) { val p = floatArrayOf(this.cx, this.cy); rotatePts(p, a, cx, cy); this.cx = p[0]; this.cy = p[1]; rot += a }
     override fun center() = floatArrayOf(cx, cy)
     override fun indicators(): FloatArray { val h = handles(); return floatArrayOf(h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]) }
-    override fun toJson() = json("ellipse", floatArrayOf(cx, cy, rx, ry, rot))
+    override fun toJson() = json("ellipse", floatArrayOf(cx, cy, rx, ry, rot)).put("id", id)
 }
 
 class RectShape(var cx: Float, var cy: Float, var w: Float, var h: Float, var rot: Float) : Shape() {
     override val name get() = if (perfect) "ריבוע" else "מלבן"
     override val closed get() = true
     override val perfect get() = abs(w - h) < 0.01f * max(w, h) + 0.01f
-    override fun copy() = RectShape(cx, cy, w, h, rot)
+    override fun copy() = RectShape(cx, cy, w, h, rot).also { it.id = id }
     private fun pt(lx: Float, ly: Float, out: FloatArray, i: Int) {
         val c = cos(rot); val s = sin(rot); out[2 * i] = cx + lx * c - ly * s; out[2 * i + 1] = cy + lx * s + ly * c
     }
@@ -239,14 +411,14 @@ class RectShape(var cx: Float, var cy: Float, var w: Float, var h: Float, var ro
     override fun center() = floatArrayOf(cx, cy)
     override fun indicators(): FloatArray { val c = corners(); return floatArrayOf(c[0], c[1], c[4], c[5], c[2], c[3], c[6], c[7]) }
     override fun edges(): FloatArray { val c = corners(); return floatArrayOf(c[0], c[1], c[2], c[3], c[2], c[3], c[4], c[5], c[4], c[5], c[6], c[7], c[6], c[7], c[0], c[1]) }
-    override fun toJson() = json("rect", floatArrayOf(cx, cy, w, h, rot))
+    override fun toJson() = json("rect", floatArrayOf(cx, cy, w, h, rot)).put("id", id)
 }
 
 class RegularShape(val n: Int, var cx: Float, var cy: Float, var r: Float, var rot: Float) : Shape() {
     override val name get() = when (n) { 3 -> "משולש שווה צלעות"; 5 -> "מחומש משוכלל"; 6 -> "משושה משוכלל"; 7 -> "משובע משוכלל"; 8 -> "מתומן משוכלל"; else -> "מצולע משוכלל" }
     override val closed get() = true
     override val perfect get() = true
-    override fun copy() = RegularShape(n, cx, cy, r, rot)
+    override fun copy() = RegularShape(n, cx, cy, r, rot).also { it.id = id }
     fun vertices() = FloatArray(2 * n) { k -> val i = k / 2; val a = rot + TAU * i / n; if (k % 2 == 0) cx + r * cos(a) else cy + r * sin(a) }
     override fun outline(step: Float) = densify(vertices(), true, step)
     override fun handles() = vertices()
@@ -262,14 +434,14 @@ class RegularShape(val n: Int, var cx: Float, var cy: Float, var r: Float, var r
     override fun rotate(a: Float, cx: Float, cy: Float) { val p = floatArrayOf(this.cx, this.cy); rotatePts(p, a, cx, cy); this.cx = p[0]; this.cy = p[1]; rot += a }
     override fun center() = floatArrayOf(cx, cy)
     override fun edges(): FloatArray { val v = vertices(); return FloatArray(4 * n) { k -> val e = k / 4; val j = if (k % 4 < 2) e else (e + 1) % n; v[2 * j + k % 2] } }
-    override fun toJson() = json("regular", floatArrayOf(cx, cy, r, rot)).put("n", n)
+    override fun toJson() = json("regular", floatArrayOf(cx, cy, r, rot)).put("n", n).put("id", id)
 }
 
 /** Any polygon or polyline; vertices move freely. */
 class PolyShape(var pts: FloatArray, override val closed: Boolean, private var label: String) : Shape() {
     override val name get() = label.ifEmpty { generic() }
     private fun generic() = if (!closed) "קו שבור" else when (pts.size / 2) { 3 -> "משולש"; 4 -> "מרובע"; else -> "מצולע" }
-    override fun copy() = PolyShape(pts.copyOf(), closed, label)
+    override fun copy() = PolyShape(pts.copyOf(), closed, label).also { it.id = id }
     override fun outline(step: Float) = densify(pts, closed, step)
     override fun handles() = pts.copyOf()
     override fun moveHandle(i: Int, x: Float, y: Float) { pts[2 * i] = x; pts[2 * i + 1] = y; label = "" }
@@ -283,7 +455,7 @@ class PolyShape(var pts: FloatArray, override val closed: Boolean, private var l
         val n = pts.size / 2; val segs = if (closed) n else n - 1
         return FloatArray(4 * segs) { k -> val e = k / 4; val j = if (k % 4 < 2) e else (e + 1) % n; pts[2 * j + k % 2] }
     }
-    override fun toJson() = json("poly", pts).put("c", closed).put("name", label)
+    override fun toJson() = json("poly", pts).put("c", closed).put("name", label).put("id", id)
 }
 
 // ======================================================================================
@@ -400,6 +572,7 @@ object ShapeRecognizer {
         val total = bl + tipT
         val l = snapLine(LineShape(tx, ty, tipX, tipY))
         l.head = head.coerceIn(0.1f * total, 0.4f * total)
+        l.endEnd = LineEnd.ARROW
         return l
     }
 

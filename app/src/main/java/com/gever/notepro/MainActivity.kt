@@ -423,6 +423,7 @@ class MainActivity : Activity() {
                 setOnClickListener { onToolButton(b, this) }
             }
             b.tool?.let { toolBtns[it] = v }
+            if (b == Btn.SHAPES) shapesBtn = v
             tools.addView(v, LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginStart = dp(1); marginEnd = dp(1) })
         }
         collapseBtn = icon(R.drawable.ic_expand_less, "הסתרת אפשרויות", size = 40) {
@@ -467,7 +468,14 @@ class MainActivity : Activity() {
         canvas.hlSize = hlInk.size
     }
 
+    private var shapesBtn: android.widget.ImageView? = null
+
     private fun refresh() {
+        shapesBtn?.let { sb ->
+            val on = canvas.lineTool != null
+            sb.background = pressable(this, 12f, if (on) ACCENT_SOFT else Color.TRANSPARENT)
+            sb.imageTintList = ColorStateList.valueOf(if (on) ACCENT else ICON)
+        }
         for ((t, b) in toolBtns) {
             val on = t == canvas.tool
             b.background = pressable(this, 12f, if (on) ACCENT_SOFT else Color.TRANSPARENT)
@@ -865,7 +873,64 @@ class MainActivity : Activity() {
             }
         })
         col.addView(grid, LinearLayout.LayoutParams(dp(78 * 4), -2).apply { topMargin = dp(8) })
+        col.addView(View(this).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(-1, 1).apply { topMargin = dp(8); bottomMargin = dp(8) })
+        col.addView(lineToolPanel { pw?.dismiss() })
         pw = showPopover(anchor, col)
+    }
+
+    // ---- line / arrow tool (lessons 2026-12): kind + the mark at each end; a pen drag draws it ----
+    private fun lineStyle() = LineShape(0f, 0f, 0f, 0f, kind = prefs.int("line.kind", LineKind.STRAIGHT),
+        startEnd = prefs.int("line.se", LineEnd.NONE), endEnd = prefs.int("line.ee", LineEnd.ARROW))
+
+    private fun lineToolPanel(close: () -> Unit): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(TextView(this).apply {
+            text = "קו / חץ"; textSize = 15f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        })
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(body)
+        fun build() {
+            body.removeAllViews()
+            val st = lineStyle()
+            // A change also restyles the line that shows its handles, like Notability.
+            fun apply(k: String, v: Int) { prefs.putInt(k, v); canvas.restyleEditedLine(lineStyle()); build() }
+            val kinds = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            for ((label, k) in listOf("ישר" to LineKind.STRAIGHT, "מרפקי" to LineKind.ELBOW, "מעוגל" to LineKind.CURVED))
+                kinds.addView(chip(label, st.kind == k) { apply("line.kind", k) })
+            body.addView(kinds, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+            fun endRow(title: String, key: String, cur: Int, atStart: Boolean) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                row.addView(TextView(this).apply { text = title; textSize = 12f; setTextColor(SUB); minWidth = dp(44) })
+                for (e in 0..4) {
+                    // Preview: a short line with that mark at its left end (RTL: the start side).
+                    val sample = if (atStart) LineShape(0f, 0f, 120f, 0f, 34f, startEnd = e) else LineShape(120f, 0f, 0f, 0f, 34f, endEnd = e)
+                    row.addView(FrameLayout(this).apply {
+                        background = rounded(if (e == cur) ACCENT_SOFT else Color.TRANSPARENT, 10f).apply { setStroke(dp(1), if (e == cur) ACCENT else LINE) }
+                        addView(ShapeIcon(sample), FrameLayout.LayoutParams(-1, -1))
+                        contentDescription = listOf("בלי", "חץ", "משולש", "עיגול", "מעוין")[e]
+                        setOnClickListener { apply(key, e) }
+                    }, LinearLayout.LayoutParams(dp(46), dp(32)).apply { marginEnd = dp(4) })
+                }
+                body.addView(row, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+            }
+            endRow("התחלה", "line.se", st.startEnd, true)
+            endRow("סוף", "line.ee", st.endEnd, false)
+            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            actions.addView(chip("⇄ החלפת כיוון", false) {
+                val se = prefs.int("line.se", LineEnd.NONE); val ee = prefs.int("line.ee", LineEnd.ARROW)
+                prefs.putInt("line.se", ee); prefs.putInt("line.ee", se); canvas.restyleEditedLine(lineStyle()); build()
+            })
+            actions.addView(chip("צייר קו בעט", true) {
+                close()
+                if (canvas.tool != Tool.PEN && canvas.tool != Tool.HIGHLIGHTER) selectTool(Tool.PEN)
+                canvas.lineTool = lineStyle(); refresh()
+                Toast.makeText(this, "גוררים עם העט מנקודה לנקודה. בחירת כלי אחר מסיימת.", Toast.LENGTH_SHORT).show()
+            })
+            body.addView(actions, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
+        }
+        build()
+        return col
     }
 
     /** Small outline picture of a shape (fitted into the view). */
