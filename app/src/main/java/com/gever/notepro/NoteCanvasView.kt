@@ -330,7 +330,9 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                     val near = if (editShape != null) hitTest(e.x, e.y, 18 * d) else NO_DRAG
                     if (near <= ADD_0) { addConnected(ADD_0 - near); pickSwallow = true; return true }   // a button: no delay
                     val nearItem = if (near == NO_DRAG && selItem != null) itemHit(e.x, e.y, 18 * d) else IDrag.NONE
-                    if ((near != NO_DRAG && near != BODY) || nearItem == IDrag.CORNER || nearItem == IDrag.ROTATE) {
+                    // Something picked on purpose (finger tap, lasso, paste ...): the pen moves it at once (owner, 2026-12-08).
+                    if ((near != NO_DRAG && (near != BODY || shapePicked)) || nearItem == IDrag.CORNER || nearItem == IDrag.EDGE ||
+                        nearItem == IDrag.ROTATE || (nearItem == IDrag.MOVE && itemPicked)) {
                         if (near != NO_DRAG && near != BODY) { editPointer = e.getPointerId(0); editBegin(near, e.x, e.y) }
                         else beginItemDrag(nearItem, e.getPointerId(0), e.x, e.y)
                         return true
@@ -419,7 +421,10 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         diagTool = toolName(type)
         strokeStart = e.eventTime; samples = 1
         val button = type == MotionEvent.TOOL_TYPE_ERASER || (e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
-        if (tool == Tool.LASSO && !button) { lassoActive = true; lassoDown(e.getX(idx), e.getY(idx)); return }
+        if (!button && (tool == Tool.LASSO || (tool != Tool.ERASER && onSelection(e.getX(idx), e.getY(idx))))) {
+            lassoActive = true; lassoDown(e.getX(idx), e.getY(idx)); return
+        }
+        if (!selEmpty()) clearSelection()          // writing / erasing elsewhere ends the selection
         erasing = tool == Tool.ERASER || button
         eraseFromTool = tool == Tool.ERASER && !button
         val lt = lineTool
@@ -1167,7 +1172,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             var i = 0
             while (i + 3 < o.size) {
                 if (segDist(sx, sy, o[i], o[i + 1], o[i + 2], o[i + 3]) < 16 * d) {
-                    editStroke = st; editShape = sh.copy(); layer.invalidate(); return true
+                    editStroke = st; editShape = sh.copy(); shapePicked = true; layer.invalidate(); return true
                 }
                 i += 2
             }
@@ -1198,6 +1203,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     /** Hides the shape handles (another touch, tool change, undo ...). */
     fun exitEdit() {
         if (dragStroke != null) editEnd()
+        shapePicked = false
         if (editShape == null && editStroke == null) return
         editStroke = null; editShape = null; layer.invalidate()
     }
@@ -1369,7 +1375,11 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     /** Selected item and its screen bounds (for the floating menu), or nulls. */
     var onItemSelected: ((PageItem?, RectF?) -> Unit)? = null
     var selItem: PageItem? = null; private set
-    private enum class IDrag { NONE, MOVE, CORNER, ROTATE }
+    private enum class IDrag { NONE, MOVE, CORNER, EDGE, ROTATE }
+    /** Side being dragged (0 top, 1 right, 2 bottom, 3 left of the item's own frame). */
+    private var iEdge = 0
+    /** The item was picked on purpose (finger tap, duplicate ...), not just placed: the pen drags it at once. */
+    private var itemPicked = false
     private var iDrag = IDrag.NONE
     private var iPointer = -1
     private var iBefore: List<PageItem>? = null
@@ -1427,7 +1437,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         items.add(it)
         growPagesForRect(it.bounds())
         bringIntoView(it.bounds())
-        selItem = it
+        selItem = it; itemPicked = false        // just placed: the pen writes on it (a sticky note)
         pushItems(before)
     }
 
@@ -1465,7 +1475,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         val it = selItem ?: return
         val before = snapshotItems()
         val c = it.copy(java.util.UUID.randomUUID().toString()).apply { cx += 30f; cy += 30f; locked = false }
-        items.add(c); selItem = c
+        items.add(c); selItem = c; itemPicked = true
         // A sticky note is copied with what is written on it.
         val ink = if (it.type == ItemType.NOTE) inkOnNote(it).map { st -> transformed(st, 0f, 0f, 1f, 30f, 30f) } else emptyList()
         strokes.addAll(ink)
@@ -1554,6 +1564,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         val it = selItem ?: return IDrag.NONE
         val k = it.corners(); m.mapPoints(k)
         for (i in 0 until 4) if (kotlin.math.hypot(k[2 * i] - sx, k[2 * i + 1] - sy) < handleR) { iCorner = i; return IDrag.CORNER }
+        val e = itemEdgePts(it, k)
+        for (i in 0 until 4) if (e[2 * i] != Float.MAX_VALUE && kotlin.math.hypot(e[2 * i] - sx, e[2 * i + 1] - sy) < handleR) { iEdge = i; return IDrag.EDGE }
         val r = rotHandleOf(it)
         if (kotlin.math.hypot(r[0] - sx, r[1] - sy) < handleR) return IDrag.ROTATE
         val w = toWorld(sx, sy)
@@ -1561,6 +1573,16 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     }
 
     /** Touches for items. Returns true when used. */
+    /**
+     * Side handles of the item (screen points, middle of each side) from its screen corners [k]; MAX_VALUE where
+     * there is none: the side is too short on screen, or a text box's height (it follows the text).
+     */
+    private fun itemEdgePts(it: PageItem, k: FloatArray): FloatArray = FloatArray(8) { j ->
+        val i = j / 2; val a = i; val b = (i + 1) % 4
+        val len = kotlin.math.hypot(k[2 * a] - k[2 * b], k[2 * a + 1] - k[2 * b + 1])
+        if (len < 60 * d || (it.type == ItemType.TEXT && i % 2 == 0)) Float.MAX_VALUE else (k[2 * a + j % 2] + k[2 * b + j % 2]) / 2
+    }
+
     private fun handleItemTouch(e: MotionEvent): Boolean {
         if (iDrag != IDrag.NONE) {
             val idx = e.findPointerIndex(iPointer)
@@ -1603,6 +1625,18 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 if (kotlin.math.abs(r - k * step) < 0.05f) r = k * step                 // snap to 15°, so 0° is easy to hit
                 it.rot = r
             }
+            IDrag.EDGE -> {   // stretch / squash in one direction; the opposite side stays put
+                val l = st.local(w[0], w[1])
+                var ox = 0f; var oy = 0f
+                when (iEdge) {
+                    1 -> { val nw = (l[0] + st.w / 2).coerceAtLeast(30f); ox = (nw - st.w) / 2; it.w = nw }
+                    3 -> { val nw = (st.w / 2 - l[0]).coerceAtLeast(30f); ox = -(nw - st.w) / 2; it.w = nw }
+                    0 -> { val nh = (st.h / 2 - l[1]).coerceAtLeast(30f); oy = -(nh - st.h) / 2; it.h = nh }
+                    2 -> { val nh = (l[1] + st.h / 2).coerceAtLeast(30f); oy = (nh - st.h) / 2; it.h = nh }
+                }
+                val c = kotlin.math.cos(st.rot); val sn = kotlin.math.sin(st.rot)
+                it.cx = st.cx + ox * c - oy * sn; it.cy = st.cy + ox * sn + oy * c
+            }
             IDrag.CORNER -> {
                 val l = st.local(w[0], w[1])
                 if (it.type == ItemType.NOTE || it.type == ItemType.TEXT) {   // notes / text boxes change width and height freely
@@ -1637,7 +1671,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     /** A finger tap on an item selects it. */
     private fun selectItemAt(sx: Float, sy: Float): Boolean {
         val it = itemAt(sx, sy) ?: return false
-        exitEdit(); clearSelection(); selItem = it; notifyItem(); layer.invalidate(); return true
+        exitEdit(); clearSelection(); selItem = it; itemPicked = true; notifyItem(); layer.invalidate(); return true
     }
 
     fun itemsJson(): String = org.json.JSONArray().apply { for (it in items) put(it.toJson()) }.toString()
@@ -1658,13 +1692,16 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         return Brush.createWithColorIntArgb(Families.of(Families.penCode(type, penEffect, 0)), color, penSize, 0.05f)
     }
 
+    /** The shape showing handles was picked on purpose (finger tap, shapes tool): the pen drags its outline at once. */
+    private var shapePicked = false
+
     /** Adds a ready-made shape (from the shapes tool) and shows its handles. */
     fun addShape(sh: Shape) {
         exitEdit(); clearSelection(); deselectItem()
         val st = strokeOf(sh, if (tool == Tool.HIGHLIGHTER) brush() else penBrush(), 0.6f) ?: return
         strokes.add(st); shapes[st] = sh.copy(); growPagesFor(listOf(st)); push(Act.Add(st))
         bringIntoView(boundsOf(st))
-        editStroke = st; editShape = sh; layer.invalidate()
+        editStroke = st; editShape = sh; shapePicked = true; layer.invalidate()
     }
 
     // ================= lasso selection =================
@@ -1680,7 +1717,12 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     private val selItems = mutableListOf<PageItem>()
     private val selBounds = RectF()
     private var dragX0 = 0f; private var dragY0 = 0f
-    private var selDx = 0f; private var selDy = 0f; private var selK = 1f
+    private var selDx = 0f; private var selDy = 0f
+    /** Live resize of the selection: scale per axis around the anchor (the opposite corner / side). */
+    private var selKx = 1f; private var selKy = 1f; private var selAx = 0f; private var selAy = 0f
+    /** Resize handle being dragged: 0..3 corners (TL, TR, BR, BL), 4..7 sides (top, right, bottom, left). */
+    private var resizeH = 2
+    private val selMoving get() = !selEmpty() && (selDx != 0f || selDy != 0f || selKx != 1f || selKy != 1f)
     val hasSelection get() = !selEmpty()
     private fun selEmpty() = selection.isEmpty() && selItems.isEmpty()
 
@@ -1695,14 +1737,64 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     }
     private fun kindOf(it: PageItem) = if (it.type == ItemType.NOTE || it.type == ItemType.TEXT) SelKind.NOTE else SelKind.PICTURE
 
+    /** Handle points of the (padded) selection box [r]: corners TL, TR, BR, BL, then sides top, right, bottom, left. */
+    private fun selHandlePts(r: RectF) = floatArrayOf(r.left, r.top, r.right, r.top, r.right, r.bottom, r.left, r.bottom,
+        r.centerX(), r.top, r.right, r.centerY(), r.centerX(), r.bottom, r.left, r.centerY())
+
+    /** Side handles only when the box is long enough on screen that they stand apart from the corners. */
+    private fun selHandleShown(k: Int, r: RectF): Boolean = when (k) {
+        4, 6 -> r.width() * s >= 60 * d && selBounds.height() > 2f
+        5, 7 -> r.height() * s >= 60 * d && selBounds.width() > 2f
+        else -> true
+    }
+
+    /** The resize handle under the screen point, or -1. */
+    private fun selHandleAt(sx: Float, sy: Float): Int {
+        if (selEmpty()) return -1
+        val r = RectF(selBounds); val pad = 8 * d / s; r.inset(-pad, -pad)
+        val hp = selHandlePts(r); val w = toWorld(sx, sy); val hr = 24 * d / s
+        var best = -1; var bd = hr
+        for (k in 0 until 8) {
+            if (!selHandleShown(k, r)) continue
+            val dd = kotlin.math.hypot(w[0] - hp[2 * k], w[1] - hp[2 * k + 1])
+            if (dd < bd) { bd = dd; best = k }
+        }
+        return best
+    }
+
+    /** The pen / finger moved (ddx, ddy) from where it took handle [resizeH]: new scale and anchor. */
+    private fun resizeTo(ddx: Float, ddy: Float) {
+        val b = selBounds
+        val bw = b.width().coerceAtLeast(1f); val bh = b.height().coerceAtLeast(1f)
+        when (val h = resizeH) {
+            in 0..3 -> {   // corner: keeps the shape, the opposite corner stays put
+                val sx = if (h == 1 || h == 2) 1f else -1f; val sy = if (h >= 2) 1f else -1f
+                val k = ((bw + bh + sx * ddx + sy * ddy) / (bw + bh)).coerceIn(0.2f, 6f)
+                selKx = k; selKy = k; selAx = if (sx > 0) b.left else b.right; selAy = if (sy > 0) b.top else b.bottom
+            }
+            4 -> { selKx = 1f; selKy = ((bh - ddy) / bh).coerceIn(0.05f, 10f); selAy = b.bottom }
+            6 -> { selKx = 1f; selKy = ((bh + ddy) / bh).coerceIn(0.05f, 10f); selAy = b.top }
+            5 -> { selKy = 1f; selKx = ((bw + ddx) / bw).coerceIn(0.05f, 10f); selAx = b.left }
+            7 -> { selKy = 1f; selKx = ((bw - ddx) / bw).coerceIn(0.05f, 10f); selAx = b.right }
+        }
+    }
+
+    /** The screen point is on the lasso selection (inside its box or on a handle): the pen moves it, whatever the tool. */
+    private fun onSelection(sx: Float, sy: Float): Boolean {
+        if (selEmpty()) return false
+        if (selHandleAt(sx, sy) >= 0) return true
+        val w = toWorld(sx, sy); val pad = 10 * d / s
+        return w[0] in selBounds.left - pad..selBounds.right + pad && w[1] in selBounds.top - pad..selBounds.bottom + pad
+    }
+
     private fun lassoDown(x: Float, y: Float) {
         val w = toWorld(x, y)
-        dragX0 = w[0]; dragY0 = w[1]; selDx = 0f; selDy = 0f; selK = 1f
+        dragX0 = w[0]; dragY0 = w[1]; selDx = 0f; selDy = 0f; selKx = 1f; selKy = 1f; selAx = selBounds.left; selAy = selBounds.top
         if (!selEmpty()) {
-            val hr = 24 * d / s
-            if (kotlin.math.hypot(w[0] - selBounds.right, w[1] - selBounds.bottom) < hr) {
+            val h = selHandleAt(x, y)
+            if (h >= 0) {
                 if (selectionLocked) { drag = Drag.NONE; onLockedTouch?.invoke(); return }
-                drag = Drag.RESIZE; return
+                resizeH = h; drag = Drag.RESIZE; notifySelection(true); return
             }
             val pad = 10 * d / s
             if (w[0] in selBounds.left - pad..selBounds.right + pad && w[1] in selBounds.top - pad..selBounds.bottom + pad) {
@@ -1722,11 +1814,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 lassoPts.add(w[0]); lassoPts.add(w[1])
             }
             Drag.MOVE -> { selDx = w[0] - dragX0; selDy = w[1] - dragY0 }
-            Drag.RESIZE -> {
-                val bw = selBounds.width().coerceAtLeast(1f); val bh = selBounds.height().coerceAtLeast(1f)
-                val kx = (w[0] - selBounds.left) / bw; val ky = (w[1] - selBounds.top) / bh
-                selK = ((kx + ky) / 2).coerceIn(0.2f, 6f)
-            }
+            Drag.RESIZE -> resizeTo(w[0] - dragX0, w[1] - dragY0)
             Drag.NONE -> {}
         }
         layer.invalidate()
@@ -1744,20 +1832,27 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 expandGroups()
                 updateSelBounds()
             }
-            Drag.MOVE, Drag.RESIZE -> if (selDx != 0f || selDy != 0f || selK != 1f) {
-                val ax = selBounds.left; val ay = selBounds.top; val k = selK; val dx = selDx; val dy = selDy
+            Drag.MOVE, Drag.RESIZE -> if (selMoving) {
+                val ax = selAx; val ay = selAy; val kx = selKx; val ky = selKy; val dx = selDx; val dy = selDy
                 var itemsAct: Act? = null
                 if (selItems.isNotEmpty()) {
                     val before = snapshotItems()
-                    for (it in selItems) { it.cx = ax + (it.cx - ax) * k + dx; it.cy = ay + (it.cy - ay) * k + dy; it.w *= k; it.h *= k }
+                    for (it in selItems) {
+                        // A turned item squashed along the page's axes: its own width / height follow the stretch.
+                        val c = kotlin.math.cos(it.rot); val sn = kotlin.math.sin(it.rot)
+                        it.w *= kotlin.math.hypot(kx * c, ky * sn); it.h *= kotlin.math.hypot(kx * sn, ky * c)
+                        it.cx = ax + (it.cx - ax) * kx + dx; it.cy = ay + (it.cy - ay) * ky + dy
+                    }
                     for (it in selItems) growPagesForRect(it.bounds())
                     itemsAct = Act.Items(before, snapshotItems())
                 }
-                replaceSelection({ st -> transformed(st, ax, ay, k, dx, dy) }, { sh -> sh.transform(ax, ay, k, dx, dy) }, itemsAct)
+                val uniform = kotlin.math.abs(kx - ky) < 1e-4f
+                replaceSelection({ st -> transformed(st, ax, ay, kx, dx, dy, ky = ky) }, extra = itemsAct,
+                    sg = { sh -> if (uniform) sh.copy().also { it.transform(ax, ay, kx, dx, dy) } else sh.stretched(ax, ay, kx, ky, dx, dy) })
             }
             Drag.NONE -> {}
         }
-        drag = Drag.NONE; selDx = 0f; selDy = 0f; selK = 1f
+        drag = Drag.NONE; selDx = 0f; selDy = 0f; selKx = 1f; selKy = 1f
         layer.invalidate(); notifySelection()
     }
 
@@ -1846,16 +1941,17 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         for (it in selItems) { val b = it.bounds(); if (selBounds.isEmpty) selBounds.set(b) else selBounds.union(b) }
     }
 
-    private fun transformed(st: Stroke, ax: Float, ay: Float, k: Float, dx: Float, dy: Float, color: Int? = null, size: Float? = null): Stroke {
+    private fun transformed(st: Stroke, ax: Float, ay: Float, k: Float, dx: Float, dy: Float, color: Int? = null, size: Float? = null,
+                            ky: Float = k): Stroke {
         val inputs = st.inputs; val p = StrokeInput(); val batch = MutableStrokeInputBatch()
         for (i in 0 until inputs.size) {
             inputs.populate(i, p)
-            p.update(ax + (p.x - ax) * k + dx, ay + (p.y - ay) * k + dy, p.elapsedTimeMillis, p.toolType,
+            p.update(ax + (p.x - ax) * k + dx, ay + (p.y - ay) * ky + dy, p.elapsedTimeMillis, p.toolType,
                 p.strokeUnitLengthCm, p.pressure, p.tiltRadians, p.orientationRadians)
             batch.add(p)
         }
         val b = st.brush
-        val brush = Brush.createWithColorIntArgb(b.family, color ?: b.colorIntArgb, size ?: (b.size * k), b.epsilon)
+        val brush = Brush.createWithColorIntArgb(b.family, color ?: b.colorIntArgb, size ?: (b.size * kotlin.math.sqrt(kotlin.math.abs(k * ky))), b.epsilon)
         return Stroke(brush, batch.toImmutable())
     }
 
@@ -1912,8 +2008,18 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         for (it in items) if (it.group in gs && selItems.none { x -> x === it }) selItems.add(it)
     }
 
+    /** The one selected item (a sticky note with its ink) becomes the lasso selection, for actions made for it. */
+    private fun promoteItem() {
+        if (!selEmpty()) return
+        val it = selItem ?: return
+        val ink = targetStrokes()
+        deselectItem()
+        selection.addAll(ink); selItems.add(it); updateSelBounds(); layer.invalidate(); notifySelection()
+    }
+
     /** Mirror image copies of the selection, on top of it and selected (an enantiomer in one tap). */
     fun mirrorSelection(horizontal: Boolean) {
+        promoteItem()
         if (selEmpty()) return
         val c = if (horizontal) selBounds.centerX() else selBounds.centerY()
         val idMap = HashMap<Long, Long>()
@@ -2104,7 +2210,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         items.add(item); growPagesForRect(item.bounds())
         push(Act.Group(listOf(Act.Edit(removed, emptyList()), Act.Items(before, snapshotItems()))))
         selection.clear(); selItems.clear(); selBounds.setEmpty(); notifySelection()
-        selItem = item; notifyItem(); layer.invalidate()
+        selItem = item; itemPicked = true; notifyItem(); layer.invalidate()
     }
 
     /** Pen width of the selected ink (highlighter strokes too), in page units. */
@@ -2112,6 +2218,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
 
     /** The selection drawn into a transparent picture (for "save as sticker"), at most [maxPx] on its long side. */
     fun selectionBitmap(maxPx: Int = 600): android.graphics.Bitmap? {
+        promoteItem()
         if (selEmpty()) return null
         val b = RectF(selBounds); val pad = 8f; b.inset(-pad, -pad)
         val k = minOf(maxPx / b.width().coerceAtLeast(1f), maxPx / b.height().coerceAtLeast(1f), 3f)
@@ -2127,14 +2234,14 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     }
 
     /** Replaces every selected stroke by f(stroke), as one undoable step; the new strokes stay selected. */
-    private fun replaceSelection(f: (Stroke) -> Stroke, g: (Shape) -> Unit = {}, extra: Act? = null) {
+    private fun replaceSelection(f: (Stroke) -> Stroke, g: (Shape) -> Unit = {}, extra: Act? = null, sg: ((Shape) -> Shape?)? = null) {
         val removed = mutableListOf<Pair<Stroke, Int>>(); val added = mutableListOf<Stroke>()
         for (st in selection) { val k = strokes.indexOf(st); if (k >= 0) removed += st to k }
         removed.sortBy { it.second }
         for (r in removed.asReversed()) strokes.removeAt(r.second)
         for (r in removed) {
             val n = f(r.first); added += n
-            shapes[r.first]?.let { sh -> shapes[n] = sh.copy().also(g) }   // shapes stay editable after a move / recolour
+            shapes[r.first]?.let { sh -> (if (sg != null) sg(sh) else sh.copy().also(g))?.let { shapes[n] = it } }   // shapes stay editable
             strokeGroup[r.first]?.let { strokeGroup[n] = it }
             if (r.first in lockedStrokes) lockedStrokes.add(n)
         }
@@ -2252,6 +2359,10 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 tmpPath.reset(); tmpPath.moveTo(k[0], k[1]); tmpPath.lineTo(k[2], k[3]); tmpPath.lineTo(k[4], k[5]); tmpPath.lineTo(k[6], k[7]); tmpPath.close()
                 axisPaint.pathEffect = axisDash; c.drawPath(tmpPath, axisPaint)
                 for (q in 0 until 4) { c.drawCircle(k[2 * q], k[2 * q + 1], 7 * d, hFill); c.drawCircle(k[2 * q], k[2 * q + 1], 7 * d, hEdge) }
+                val ep = itemEdgePts(item, k)
+                for (q in 0 until 4) if (ep[2 * q] != Float.MAX_VALUE) {
+                    c.drawCircle(ep[2 * q], ep[2 * q + 1], 5.5f * d, hFill); c.drawCircle(ep[2 * q], ep[2 * q + 1], 5.5f * d, hEdge)
+                }
                 val r = rotHandleOf(item)
                 c.drawCircle(r[0], r[1], 14 * d, hFill); c.drawCircle(r[0], r[1], 14 * d, rotEdge)
                 val rr = 6 * d
@@ -2400,7 +2511,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             pageRegion(i, region)
             val tm = Matrix().apply { setTranslate(-region.left, -region.top); postScale(s, s) }
             val bc = Canvas(bmp); bc.concat(tm)
-            drawPageContent(bc, i, tm, !selEmpty() && (selDx != 0f || selDy != 0f || selK != 1f), region.left, region.right)
+            drawPageContent(bc, i, tm, selMoving, region.left, region.right)
             return PageCache(bmp, s, sig).also { pageCache[i] = it }
         }
 
@@ -2424,8 +2535,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         override fun onDraw(c: Canvas) {
             val visTop = (0f - ty) / s; val visBottom = (height - ty) / s
             val visLeft = (0f - tx) / s; val visRight = (width - tx) / s
-            val moving = !selEmpty() && (selDx != 0f || selDy != 0f || selK != 1f)
-            val selT = Matrix().apply { setScale(selK, selK, selBounds.left, selBounds.top); postTranslate(selDx, selDy) }
+            val moving = selMoving
+            val selT = Matrix().apply { setScale(selKx, selKy, selAx, selAy); postTranslate(selDx, selDy) }
             val now = android.os.SystemClock.uptimeMillis()
             if (s != lastScale) { lastScale = s; scaleChangedAt = now }
             // Each visible page: from its cached picture when nothing on it changed lately, else drawn directly.
@@ -2458,8 +2569,13 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 selPaint.strokeWidth = 1.5f * d / s
                 selPaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(8 * d / s, 6 * d / s), 0f)
                 c.drawRect(r, selPaint)
-                c.drawCircle(r.right, r.bottom, 7 * d / s, handlePaint)
-                c.drawCircle(r.right, r.bottom, 7 * d / s, selPaint.apply { pathEffect = null })
+                // Corner handles scale; side handles stretch / squash in one direction (owner, 2026-12-08).
+                val hp = selHandlePts(r); selPaint.pathEffect = null
+                for (k in 0 until 8) {
+                    if (!selHandleShown(k, r)) continue
+                    val rad = (if (k < 4) 7f else 5.5f) * d / s
+                    c.drawCircle(hp[2 * k], hp[2 * k + 1], rad, handlePaint); c.drawCircle(hp[2 * k], hp[2 * k + 1], rad, selPaint)
+                }
             }
             if (lassoPts.size >= 4) {
                 lassoPath.reset(); lassoPath.moveTo(lassoPts[0], lassoPts[1])

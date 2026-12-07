@@ -87,6 +87,12 @@ sealed class Shape {
     abstract fun center(): FloatArray
     abstract fun toJson(): JSONObject
     fun translate(dx: Float, dy: Float) = transform(0f, 0f, 1f, dx, dy)
+    /**
+     * A copy stretched by [kx] / [ky] around (ax, ay), then moved by (dx, dy) (the selection's side handles).
+     * Null when this shape cannot stay itself (e.g. a turned ellipse squashed sideways): it then stays plain ink.
+     */
+    open fun stretched(ax: Float, ay: Float, kx: Float, ky: Float, dx: Float, dy: Float): Shape? =
+        if (abs(kx - ky) < 1e-4f) copy().also { it.transform(ax, ay, kx, dx, dy) } else null
     /** Points other things snap to. */
     open fun keyPoints(): FloatArray = handles() + center()
     /** Guide lines shown while editing (x1,y1,x2,y2 groups): ellipse axes, rectangle diagonals. */
@@ -293,6 +299,10 @@ class LineShape(
         x1 = ax + (x1 - ax) * k + dx; y1 = ay + (y1 - ay) * k + dy; x2 = ax + (x2 - ax) * k + dx; y2 = ay + (y2 - ay) * k + dy
         head *= k
     }
+    override fun stretched(ax: Float, ay: Float, kx: Float, ky: Float, dx: Float, dy: Float): Shape = (copy() as LineShape).also {
+        it.x1 = ax + (x1 - ax) * kx + dx; it.y1 = ay + (y1 - ay) * ky + dy; it.x2 = ax + (x2 - ax) * kx + dx; it.y2 = ay + (y2 - ay) * ky + dy
+        it.head = head * sqrt(abs(kx * ky))
+    }
     override fun rotate(a: Float, cx: Float, cy: Float) { val p = floatArrayOf(x1, y1, x2, y2); rotatePts(p, a, cx, cy); x1 = p[0]; y1 = p[1]; x2 = p[2]; y2 = p[3] }
     override fun center() = floatArrayOf((x1 + x2) / 2, (y1 + y2) / 2)
     override fun mirror(c: Float, horizontal: Boolean) {
@@ -391,6 +401,11 @@ class EllipseShape(var cx: Float, var cy: Float, var rx: Float, var ry: Float, v
         rot = snapAngle(rot, HALF_PI, deg(6f))
     }
     override fun transform(ax: Float, ay: Float, k: Float, dx: Float, dy: Float) { cx = ax + (cx - ax) * k + dx; cy = ay + (cy - ay) * k + dy; rx *= k; ry *= k }
+    override fun stretched(ax: Float, ay: Float, kx: Float, ky: Float, dx: Float, dy: Float): Shape? {
+        val c = abs(cos(rot)); if (c > 0.02f && c < 0.9998f) return super.stretched(ax, ay, kx, ky, dx, dy)
+        val upright = c >= 0.9998f
+        return EllipseShape(ax + (cx - ax) * kx + dx, ay + (cy - ay) * ky + dy, rx * (if (upright) kx else ky), ry * (if (upright) ky else kx), rot).also { it.id = id }
+    }
     override fun rotate(a: Float, cx: Float, cy: Float) { val p = floatArrayOf(this.cx, this.cy); rotatePts(p, a, cx, cy); this.cx = p[0]; this.cy = p[1]; rot += a }
     override fun mirror(c: Float, horizontal: Boolean) { if (horizontal) cx = 2 * c - cx else cy = 2 * c - cy; rot = -rot }
     override fun center() = floatArrayOf(cx, cy)
@@ -447,6 +462,11 @@ class RectShape(var cx: Float, var cy: Float, var w: Float, var h: Float, var ro
         }
     }
     override fun transform(ax: Float, ay: Float, k: Float, dx: Float, dy: Float) { cx = ax + (cx - ax) * k + dx; cy = ay + (cy - ay) * k + dy; w *= k; h *= k }
+    override fun stretched(ax: Float, ay: Float, kx: Float, ky: Float, dx: Float, dy: Float): Shape? {
+        val c = abs(cos(rot)); if (c > 0.02f && c < 0.9998f) return super.stretched(ax, ay, kx, ky, dx, dy)
+        val upright = c >= 0.9998f
+        return RectShape(ax + (cx - ax) * kx + dx, ay + (cy - ay) * ky + dy, w * (if (upright) kx else ky), h * (if (upright) ky else kx), rot).also { it.id = id }
+    }
     override fun rotate(a: Float, cx: Float, cy: Float) { val p = floatArrayOf(this.cx, this.cy); rotatePts(p, a, cx, cy); this.cx = p[0]; this.cy = p[1]; rot += a }
     override fun mirror(c: Float, horizontal: Boolean) { if (horizontal) cx = 2 * c - cx else cy = 2 * c - cy; rot = -rot }
     override fun center() = floatArrayOf(cx, cy)
@@ -472,6 +492,9 @@ class RegularShape(val n: Int, var cx: Float, var cy: Float, var r: Float, var r
         rot = if (up != a) up else snapAngle(a, step, deg(4f), -HALF_PI + step / 2)
     }
     override fun transform(ax: Float, ay: Float, k: Float, dx: Float, dy: Float) { cx = ax + (cx - ax) * k + dx; cy = ay + (cy - ay) * k + dy; r *= k }
+    /** Squashed, a regular polygon becomes a free polygon with the same corners. */
+    override fun stretched(ax: Float, ay: Float, kx: Float, ky: Float, dx: Float, dy: Float): Shape =
+        PolyShape(vertices(), true, "").also { it.id = id }.stretched(ax, ay, kx, ky, dx, dy)
     override fun rotate(a: Float, cx: Float, cy: Float) { val p = floatArrayOf(this.cx, this.cy); rotatePts(p, a, cx, cy); this.cx = p[0]; this.cy = p[1]; rot += a }
     override fun mirror(c: Float, horizontal: Boolean) { if (horizontal) { cx = 2 * c - cx; rot = PI.toFloat() - rot } else { cy = 2 * c - cy; rot = -rot } }
     override fun center() = floatArrayOf(cx, cy)
@@ -490,6 +513,10 @@ class PolyShape(var pts: FloatArray, override val closed: Boolean, private var l
     override fun transform(ax: Float, ay: Float, k: Float, dx: Float, dy: Float) {
         var i = 0
         while (i < pts.size) { pts[i] = ax + (pts[i] - ax) * k + dx; pts[i + 1] = ay + (pts[i + 1] - ay) * k + dy; i += 2 }
+    }
+    override fun stretched(ax: Float, ay: Float, kx: Float, ky: Float, dx: Float, dy: Float): Shape = (copy() as PolyShape).also {
+        var i = 0
+        while (i < it.pts.size) { it.pts[i] = ax + (it.pts[i] - ax) * kx + dx; it.pts[i + 1] = ay + (it.pts[i + 1] - ay) * ky + dy; i += 2 }
     }
     override fun rotate(a: Float, cx: Float, cy: Float) = rotatePts(pts, a, cx, cy)
     override fun mirror(c: Float, horizontal: Boolean) { var i = if (horizontal) 0 else 1; while (i < pts.size) { pts[i] = 2 * c - pts[i]; i += 2 } }

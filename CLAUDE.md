@@ -146,6 +146,14 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   sticker, text, formula) gets the same menu (style / edit first, order in עוד). NoteCanvasView acts on
   `targetStrokes` / `targetItems` (lasso selection, else the item; a sticky note with its ink). Layer steps
   (`orderTargets`) move past the next OVERLAPPING thing; ink and items keep separate orders (`Act.Order`).
+  "עוד" is the same for every kind of item (save as sticker, mirror copies, layer order; an item is first turned
+  into a lasso selection, `promoteItem`). Handles (owner, 2026-12-08): the lasso box has 4 corners (scale, opposite
+  corner stays) + 4 side handles (stretch / squash one way: `resizeTo`, `selKx`/`selKy` around `selAx`/`selAy`;
+  shapes follow with `Shape.stretched`, a turned ellipse / rectangle that can't stay itself becomes plain ink).
+  Items have side handles too (`IDrag.EDGE`, opposite side stays; none on a text box's top / bottom). Side handles
+  show only when the side is ≥ 60 dp on screen. The pen moves a lasso selection with any tool (`onSelection` in
+  startPen), and grabs at once an item / shape picked on purpose (`itemPicked`: finger tap, duplicate…;
+  `shapePicked`: finger tap, shapes tool); a just-placed item or a just-drawn shape keeps the write-unless-rest rule.
   Clipboard (`clipboard`, app-wide, so it pastes into another note; pictures' files are copied over):
   paste = finger long-press on the page → "הדבקה" there, or insert menu → הדבקה (middle of the screen). Groups and locks of strokes live in
   `strokeGroup` / `lockedStrokes` and are saved as `{"t":"meta","i":…,"g":…,"lock":true}` rows in shapes.json;

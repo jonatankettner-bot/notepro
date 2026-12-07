@@ -160,6 +160,12 @@ class MainActivity : Activity() {
             SideRow(Glyph.FORWARD, "שכבה אחת קדימה") { canvas.orderTargets(NoteCanvasView.Order.FORWARD) },
             SideRow(Glyph.BACKWARD, "שכבה אחת אחורה") { canvas.orderTargets(NoteCanvasView.Order.BACKWARD) },
         )
+        // "עוד": the same list for a lasso selection and for every kind of item (owner, 2026-12-08).
+        fun moreRows() = listOf(
+            SideRow(Glyph.STICKER, "שמירה כמדבקה") { saveSelectionAsSticker() },
+            SideRow(Glyph.MIRROR_H, "עותק במראה ↔") { canvas.mirrorSelection(true) },
+            SideRow(Glyph.MIRROR_V, "עותק במראה ↕") { canvas.mirrorSelection(false) },
+        ) + orderRows()
         fun commonRows(): List<SideRow> = listOf(
             SideRow(Glyph.COPY, "העתקה") { if (canvas.copySelection()) Toast.makeText(this, "הועתק. לחיצה ארוכה באצבע על הדף ← הדבקה", Toast.LENGTH_SHORT).show() },
             SideRow(Glyph.CUT, "גזירה") { canvas.cutSelection() },
@@ -179,11 +185,7 @@ class MainActivity : Activity() {
                 if (canvas.selectionCount > 1) rows.add(4,
                     if (canvas.selectionGrouped) SideRow(Glyph.UNGROUP, "פירוק קבוצה") { canvas.groupSelection(false) }
                     else SideRow(Glyph.GROUP, "קבוצה") { canvas.groupSelection(true) })
-                rows += SideRow(null, "עוד", sub = listOf(
-                    SideRow(Glyph.STICKER, "שמירה כמדבקה") { saveSelectionAsSticker() },
-                    SideRow(Glyph.MIRROR_H, "עותק במראה ↔") { canvas.mirrorSelection(true) },
-                    SideRow(Glyph.MIRROR_V, "עותק במראה ↕") { canvas.mirrorSelection(false) },
-                ) + orderRows() + SideRow(Glyph.TEXT, "המרת כתב יד לטקסט…") { convertSelectionToText() })
+                rows += SideRow(null, "עוד", sub = moreRows() + SideRow(Glyph.TEXT, "המרת כתב יד לטקסט…") { convertSelectionToText() })
                 side.show(r, rows)
             }
         }
@@ -203,7 +205,7 @@ class MainActivity : Activity() {
                     else -> Unit
                 }
                 rows += commonRows()
-                rows += SideRow(null, "עוד", sub = orderRows())
+                rows += SideRow(null, "עוד", sub = moreRows())
                 side.show(r, rows)
             }
         }
