@@ -20,8 +20,25 @@ enum class ItemType { IMAGE, STICKER, NOTE }
 val NOTE_COLORS = intArrayOf(0xFFFFE97A.toInt(), 0xFFFFC9D6.toInt(), 0xFFBFE6FF.toInt(), 0xFFC9F0C2.toInt(),
     0xFFFFD8A8.toInt(), 0xFFE0D4FF.toInt(), 0xFFF1F3F6.toInt())
 
-/** Built-in stickers: emoji grouped by topic (rendered as pictures). */
+/** Label sticker colours (strong, readable with white text). */
+val LABEL_COLORS = intArrayOf(0xFFE53935.toInt(), 0xFFF57C00.toInt(), 0xFF2E7D32.toInt(), 0xFF1E63D6.toInt(),
+    0xFF7B3FC4.toInt(), 0xFFD81B60.toInt(), 0xFF00897B.toInt(), 0xFF455A64.toInt())
+
+private fun labels(vararg t: String) = t.mapIndexed { i, x -> "label:${i % LABEL_COLORS.size}:$x" }
+
+/**
+ * Built-in stickers grouped by topic. A plain string is an emoji; "label:<colour>:<text>" is a coloured Hebrew
+ * label; "num:<colour>:<n>" a numbered circle (lessons round 5: study stickers in Hebrew).
+ */
 val STICKERS: List<Pair<String, List<String>>> = listOf(
+    "לימודים בעברית" to labels("חשוב!", "למבחן", "לחזור על זה", "לא הבנתי", "הגדרה", "משפט", "הוכחה", "דוגמה",
+        "נוסחה", "סיכום", "שאלה", "תשובה", "תרגיל", "שיעורי בית", "להגשה", "בוחן", "מעבדה", "הרצאה", "תרגול",
+        "לשאול את המרצה", "✓ סיימתי", "היום", "השבוע", "דדליין"),
+    "כימיה" to labels("מנגנון", "תגובה", "שיווי משקל", "קטליזטור", "חומצה", "בסיס", "חמצון", "חיזור", "ΔH", "pKa",
+        "סטריאוכימיה", "ספקטרוסקופיה", "קינטיקה", "תרמודינמיקה") +
+        listOf("🧪", "⚗️", "🔬", "🧬", "⚛️", "🌡️", "🔥", "💧", "⚡", "🧲", "☢️", "🧯"),
+    "ימים ומספרים" to labels("יום א'", "יום ב'", "יום ג'", "יום ד'", "יום ה'", "יום ו'", "שבת") +
+        (1..12).map { "num:${(it - 1) % LABEL_COLORS.size}:$it" },
     "מדע" to listOf("🧪", "⚗️", "🔬", "🧬", "⚛️", "🧫", "💊", "🌡️", "🔥", "💧", "⚡", "🧲", "🌍", "🔭", "🧯", "☢️"),
     "סימונים" to listOf("⭐", "✅", "❌", "❗", "❓", "📌", "🎯", "💡", "🔑", "⚠️", "💯", "🏆", "➡️", "⬅️", "🔁", "🆕"),
     "לימודים" to listOf("📚", "📝", "📖", "🗓️", "⏰", "🧠", "✏️", "📐", "📏", "🖊️", "🎓", "💻", "🧮", "📊", "📎", "🗂️"),
@@ -87,6 +104,52 @@ object MyStickers {
         dir(ctx).listFiles { f -> f.name.endsWith(".png") }?.sortedByDescending { it.lastModified() } ?: emptyList()
 }
 
+/** Pictures of built-in stickers (emoji, labels, numbers), drawn once and cached. */
+object StickerArt {
+    private val cache = HashMap<String, Bitmap>()
+
+    fun bitmap(e: String): Bitmap = cache.getOrPut(e) {
+        when {
+            e.startsWith("label:") -> {
+                val parts = e.split(":", limit = 3); val color = LABEL_COLORS[parts[1].toIntOrNull()?.coerceIn(0, LABEL_COLORS.size - 1) ?: 0]
+                val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 64f; this.color = android.graphics.Color.WHITE; typeface = Typeface.DEFAULT_BOLD }
+                val text = parts[2]
+                val tw = android.text.Layout.getDesiredWidth(text, tp).toInt() + 2
+                val h = 104; val w = tw + 72
+                val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(b)
+                c.drawRoundRect(2f, 2f, w - 2f, h - 2f, h / 2f, h / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
+                val lay = StaticLayout.Builder.obtain(text, 0, text.length, tp, tw).setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setTextDirection(android.text.TextDirectionHeuristics.FIRSTSTRONG_RTL).setIncludePad(false).build()
+                c.save(); c.translate(36f, (h - lay.height) / 2f); lay.draw(c); c.restore()
+                b
+            }
+            e.startsWith("num:") -> {
+                val parts = e.split(":", limit = 3); val color = LABEL_COLORS[parts[1].toIntOrNull()?.coerceIn(0, LABEL_COLORS.size - 1) ?: 0]
+                val size = 160; val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888); val c = Canvas(b)
+                c.drawCircle(size / 2f, size / 2f, size / 2f - 3, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 92f; this.color = android.graphics.Color.WHITE; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER }
+                val fm = p.fontMetrics
+                c.drawText(parts[2], size / 2f, size / 2f - (fm.ascent + fm.descent) / 2, p)
+                b
+            }
+            else -> {   // emoji: very large glyphs do not draw reliably on a hardware canvas, so a bitmap
+                val size = 256
+                val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size * 0.8f; textAlign = Paint.Align.CENTER }
+                val fm = p.fontMetrics
+                Canvas(b).drawText(e, size / 2f, size / 2f - (fm.ascent + fm.descent) / 2, p)
+                b
+            }
+        }
+    }
+
+    /** Size on the page (page units) for a new sticker: labels are wide, the rest square. */
+    fun pageSize(e: String): FloatArray {
+        val b = bitmap(e)
+        return if (e.startsWith("label:")) floatArrayOf(64f * b.width / b.height, 64f) else floatArrayOf(110f, 110f)
+    }
+}
+
 /** Draws items (in page units; the canvas already has the page transform). */
 class ItemPainter(private val loadImage: (String) -> Bitmap?) {
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -95,18 +158,7 @@ class ItemPainter(private val loadImage: (String) -> Bitmap?) {
     private val fold = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x14000000 }
     private val missing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE3E6EB.toInt() }
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = INK; textSize = 20f; typeface = Typeface.DEFAULT }
-    private val stickerCache = HashMap<String, Bitmap>()
     private val r = RectF()
-
-    /** Emoji rendered once into a bitmap (very large glyphs do not draw reliably on a hardware canvas). */
-    private fun stickerBitmap(e: String): Bitmap = stickerCache.getOrPut(e) {
-        val size = 256
-        val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size * 0.8f; textAlign = Paint.Align.CENTER }
-        val fm = p.fontMetrics
-        Canvas(b).drawText(e, size / 2f, size / 2f - (fm.ascent + fm.descent) / 2, p)
-        b
-    }
 
     fun draw(c: Canvas, it: PageItem) {
         c.save()
@@ -118,7 +170,7 @@ class ItemPainter(private val loadImage: (String) -> Bitmap?) {
                 val b = loadImage(it.file)
                 if (b != null) c.drawBitmap(b, null, r, bmpPaint) else c.drawRect(r, missing)
             }
-            ItemType.STICKER -> c.drawBitmap(stickerBitmap(it.sticker), null, r, bmpPaint)
+            ItemType.STICKER -> c.drawBitmap(StickerArt.bitmap(it.sticker), null, r, bmpPaint)
             ItemType.NOTE -> {
                 val rad = 6f
                 c.drawRoundRect(r.left + 2f, r.top + 4f, r.right + 2f, r.bottom + 5f, rad, rad, shadow)

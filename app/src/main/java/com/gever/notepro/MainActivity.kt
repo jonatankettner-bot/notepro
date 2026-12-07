@@ -812,7 +812,35 @@ class MainActivity : Activity() {
         canvas.addItem(PageItem(java.util.UUID.randomUUID().toString(), ItemType.IMAGE, c[0], c[1], bmp.width * k, bmp.height * k, file = name))
     }
 
-    /** Sticker picker: topic chips and a grid; a tap places the sticker in the middle of the screen. */
+    // ================= stickers (lessons round 5) =================
+    private fun stickerList(key: String) = prefs.str(key, "").split('\u0001').filter { it.isNotEmpty() }
+    private fun putStickerList(key: String, v: List<String>) = prefs.putStr(key, v.joinToString("\u0001"))
+
+    /** Places one sticker ("file:<name>" = one of my stickers) on a free spot and remembers it as recent. */
+    private fun insertSticker(key: String) {
+        putStickerList("stk.recent", (listOf(key) + stickerList("stk.recent").filter { it != key }).take(24))
+        if (key.startsWith("file:")) {
+            val src = java.io.File(MyStickers.dir(this), key.removePrefix("file:"))
+            if (!src.exists()) return
+            val name = java.util.UUID.randomUUID().toString() + ".png"
+            src.copyTo(java.io.File(store.mediaDir(meta.id), name), overwrite = true)
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(src.path, o)
+            val k = minOf(240f / o.outWidth.coerceAtLeast(1), 240f / o.outHeight.coerceAtLeast(1))
+            val w = o.outWidth * k; val h = o.outHeight * k
+            val c = canvas.freeSpot(w, h)
+            canvas.addItem(PageItem(java.util.UUID.randomUUID().toString(), ItemType.IMAGE, c[0], c[1], w, h, file = name))
+            return
+        }
+        val sz = StickerArt.pageSize(key)
+        val c = canvas.freeSpot(sz[0], sz[1])     // each new sticker finds its own free spot: several never pile up
+        canvas.addItem(PageItem(java.util.UUID.randomUUID().toString(), ItemType.STICKER, c[0], c[1], sz[0], sz[1], sticker = key))
+    }
+
+    /**
+     * Sticker picker: tabs (favourites, recent, mine, topics) and a grid. A tap places a sticker and the picker
+     * stays open; a long press starts multi-select ("N נבחרו": add them all, add to / remove from favourites).
+     */
     private fun stickerPicker(anchor: View) {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(TextView(this).apply {
@@ -820,26 +848,70 @@ class MainActivity : Activity() {
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         })
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val grid = GridLayout(this).apply { columnCount = 6 }
-        var pw: PopupWindow? = null
-        fun show(cat: Int) {
-            chips.removeAllViews()
-            STICKERS.forEachIndexed { i, (name, _) -> chips.addView(chip(name, i == cat) { show(i) }) }
-            grid.removeAllViews()
-            for (e in STICKERS[cat].second) grid.addView(TextView(this).apply {
-                text = e; textSize = 28f; gravity = Gravity.CENTER; background = pressable(this@MainActivity, 12f)
-                layoutParams = GridLayout.LayoutParams().apply { width = dp(52); height = dp(52) }
-                setOnClickListener {
-                    pw?.dismiss()
-                    val c = canvas.freeSpot(110f, 110f)
-                    canvas.addItem(PageItem(java.util.UUID.randomUUID().toString(), ItemType.STICKER, c[0], c[1], 110f, 110f, sticker = e))
-                }
-            })
+        val chipScroll = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }
+        val grid = GridLayout(this).apply { columnCount = 5 }
+        val gridScroll = android.widget.ScrollView(this).apply { addView(grid) }
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE }
+        val tabs = listOf("★ מועדפים", "אחרונים", "שלי") + STICKERS.map { it.first }
+        var cat = if (stickerList("stk.fav").isNotEmpty()) 0 else 3
+        val picked = LinkedHashSet<String>()
+        lateinit var show: () -> Unit
+        fun keys(): List<String> = when (cat) {
+            0 -> stickerList("stk.fav"); 1 -> stickerList("stk.recent")
+            2 -> MyStickers.list(this).map { "file:" + it.name }
+            else -> STICKERS[cat - 3].second
         }
-        show(0)
-        col.addView(chips, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8); bottomMargin = dp(6) })
-        col.addView(grid, LinearLayout.LayoutParams(dp(52 * 6), -2))
-        pw = showPopover(anchor, col)
+        fun cell(key: String): View {
+            val on = key in picked
+            val v: View = when {
+                key.startsWith("file:") -> android.widget.ImageView(this).apply {
+                    setImageBitmap(android.graphics.BitmapFactory.decodeFile(java.io.File(MyStickers.dir(this@MainActivity), key.removePrefix("file:")).path))
+                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; setPadding(dp(6), dp(6), dp(6), dp(6))
+                }
+                key.startsWith("label:") || key.startsWith("num:") -> android.widget.ImageView(this).apply {
+                    setImageBitmap(StickerArt.bitmap(key)); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; setPadding(dp(4), dp(10), dp(4), dp(10))
+                }
+                else -> TextView(this).apply { text = key; textSize = 28f; gravity = Gravity.CENTER }
+            }
+            v.background = if (on) rounded(ACCENT_SOFT, 12f).apply { setStroke(dp(2), ACCENT) } else pressable(this, 12f)
+            v.layoutParams = GridLayout.LayoutParams().apply { width = dp(72); height = dp(56) }
+            v.setOnClickListener {
+                if (picked.isNotEmpty()) { if (!picked.remove(key)) picked.add(key); show() } else insertSticker(key)
+            }
+            v.setOnLongClickListener { if (!picked.remove(key)) picked.add(key); show(); true }
+            return v
+        }
+        show = {
+            chips.removeAllViews()
+            tabs.forEachIndexed { i, name -> chips.addView(chip(name, i == cat) { cat = i; picked.clear(); show() }) }
+            grid.removeAllViews()
+            val ks = keys()
+            if (ks.isEmpty()) grid.addView(TextView(this).apply {
+                text = when (cat) { 0 -> "עוד אין מועדפים. לחיצה ארוכה על מדבקה ← ☆"; 1 -> "עוד לא נוספו מדבקות"
+                    else -> "בוחרים משהו בלאסו ← עוד ← שמירה כמדבקה" }
+                textSize = 13f; setTextColor(SUB); setPadding(dp(8), dp(16), dp(8), dp(16))
+            })
+            for (k in ks) grid.addView(cell(k))
+            bar.removeAllViews()
+            bar.visibility = if (picked.isEmpty()) View.GONE else View.VISIBLE
+            if (picked.isNotEmpty()) {
+                bar.addView(TextView(this).apply { text = "${picked.size} נבחרו"; textSize = 14f; setTextColor(INK); setPadding(dp(6), 0, dp(10), 0) })
+                bar.addView(chip("➕ הוספה", true) { val ks2 = picked.toList(); picked.clear(); for (k in ks2) insertSticker(k); show() })
+                if (cat == 0) bar.addView(chip("הסרה מהמועדפים", false) {
+                    putStickerList("stk.fav", stickerList("stk.fav").filter { it !in picked }); picked.clear(); show() })
+                else bar.addView(chip("☆ למועדפים", false) {
+                    putStickerList("stk.fav", stickerList("stk.fav") + picked.filter { it !in stickerList("stk.fav") }); picked.clear()
+                    Toast.makeText(this, "נוסף למועדפים", Toast.LENGTH_SHORT).show(); show() })
+                if (cat == 2) bar.addView(chip("מחיקה", false) {
+                    for (k in picked) java.io.File(MyStickers.dir(this), k.removePrefix("file:")).delete(); picked.clear(); show() })
+                bar.addView(chip("ביטול", false) { picked.clear(); show() })
+            }
+        }
+        show()
+        col.addView(chipScroll, LinearLayout.LayoutParams(dp(72 * 5), -2).apply { topMargin = dp(8); bottomMargin = dp(6) })
+        col.addView(gridScroll, LinearLayout.LayoutParams(dp(72 * 5), dp(300)))
+        col.addView(bar, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+        showPopover(anchor, col)
     }
 
     private fun addStickyNote() {

@@ -135,6 +135,11 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   `strokeGroup` / `lockedStrokes` and are saved as `{"t":"meta","i":…,"g":…,"lock":true}` rows in shapes.json;
   items carry `group` / `locked` / `flip`. The lasso picks whole groups (`expandGroups`); locked things can't be
   moved or erased. Saved stickers: `MyStickers` (filesDir/stickers/*.png).
+  Stickers (lessons round 5): `STICKERS` strings are emoji, "label:<colour>:<text>" (Hebrew study labels) or
+  "num:<colour>:<n>", drawn by `StickerArt`. Picker (MainActivity `stickerPicker`): tabs ★ favourites
+  (prefs `stk.fav`), recent (`stk.recent`), mine ("file:<name>", copied into the note's media as a picture),
+  topics; it stays open after a tap; long press = multi-select (add all, ☆ favourites, delete mine). Every
+  sticker gets its own `freeSpot`, so several never pile up.
 - `Items.kt` — page items under the ink: pictures (gallery / camera, copied into notes/<id>/media/,
   ≤2048 px, EXIF-upright), stickers (emoji in 4 topics, drawn as bitmaps) and sticky notes (coloured card
   with text). Saved in notes/<id>/items.json. On the canvas (NoteCanvasView "page items"): a finger tap
