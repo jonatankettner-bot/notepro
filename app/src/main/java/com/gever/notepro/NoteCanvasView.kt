@@ -470,11 +470,17 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         val box = ImmutableBox.fromCenterAndDimensions(ImmutableVec(p[0], p[1]), 2 * r, 2 * r)
         val partial = eraserMode == EraserMode.PARTIAL && eraseFromTool
         var changed = false
+        fun hits(st: Stroke): Boolean {
+            val b = boundsOf(st)
+            if (p[0] < b.left - r || p[0] > b.right + r || p[1] < b.top - r || p[1] > b.bottom + r) return false
+            return st.shape.computeCoverageIsGreaterThan(box, 0f)
+        }
+        // Where a highlight lies over handwriting, the eraser takes the highlight first (owner, round 5).
+        val hlOnly = strokes.any { Families.isHighlighter(it.brush.family) && hits(it) }
         for (k in strokes.indices.reversed()) {
             val st = strokes[k]
-            val b = boundsOf(st)
-            if (p[0] < b.left - r || p[0] > b.right + r || p[1] < b.top - r || p[1] > b.bottom + r) continue
-            if (!st.shape.computeCoverageIsGreaterThan(box, 0f)) continue
+            if (hlOnly && !Families.isHighlighter(st.brush.family)) continue
+            if (!hits(st)) continue
             val pieces = if (partial) cut(st, p[0], p[1], r) else emptyList()
             if (partial && pieces.size == 1 && pieces[0] === st) continue   // no input point inside: nothing to cut
             strokes.removeAt(k)
@@ -537,7 +543,10 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         c.drawRect(page, Paint().apply { color = paperColor })
         layer.drawPattern(c, page)
         for (it in items) { val b = it.bounds(); if (b.bottom > page.top && b.top < page.bottom) itemPainter.draw(c, it) }
-        for (st in strokes) { val b = boundsOf(st); if (b.bottom > page.top && b.top < page.bottom) layer.renderer.draw(c, st, tm) }
+        for (hlPass in booleanArrayOf(true, false)) for (st in strokes) {
+            if (Families.isHighlighter(st.brush.family) != hlPass) continue
+            val b = boundsOf(st); if (b.bottom > page.top && b.top < page.bottom) layer.renderer.draw(c, st, tm)
+        }
         return bmp
     }
 
@@ -1617,7 +1626,9 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 if (moving && selItems.any { s -> s === it }) { c.save(); c.concat(selT); itemPainter.draw(c, it); c.restore(); continue }
                 val b = it.bounds(); if (b.bottom >= visTop && b.top <= visBottom) itemPainter.draw(c, it)
             }
-            for (st in strokes) {
+            // Two passes: highlighter first, so handwriting always stays on top of it (owner, round 5).
+            for (hlPass in booleanArrayOf(true, false)) for (st in strokes) {
+                if (Families.isHighlighter(st.brush.family) != hlPass) continue
                 val b = boundsOf(st)
                 if (b.bottom < visTop || b.top > visBottom || b.right < visLeft || b.left > visRight) continue
                 if (moving && st in selection) continue
@@ -1629,7 +1640,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 if (moving) {
                     c.save(); c.concat(t)
                     val full = Matrix(m).apply { preConcat(t) }
-                    for (st in selection) renderer.draw(c, st, full)
+                    for (hlPass in booleanArrayOf(true, false)) for (st in selection)
+                        if (Families.isHighlighter(st.brush.family) == hlPass) renderer.draw(c, st, full)
                     c.restore()
                 }
                 val r = RectF(selBounds); t.mapRect(r)
