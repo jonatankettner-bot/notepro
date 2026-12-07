@@ -82,6 +82,8 @@ sealed class Shape {
     /** Scale by k around (ax, ay), then move by (dx, dy). */
     abstract fun transform(ax: Float, ay: Float, k: Float, dx: Float, dy: Float)
     abstract fun rotate(a: Float, cx: Float, cy: Float)
+    /** Mirror image across the vertical line x = [c] ([horizontal]) or the horizontal line y = [c]. */
+    abstract fun mirror(c: Float, horizontal: Boolean)
     abstract fun center(): FloatArray
     abstract fun toJson(): JSONObject
     fun translate(dx: Float, dy: Float) = transform(0f, 0f, 1f, dx, dy)
@@ -268,6 +270,12 @@ class LineShape(
     }
     override fun rotate(a: Float, cx: Float, cy: Float) { val p = floatArrayOf(x1, y1, x2, y2); rotatePts(p, a, cx, cy); x1 = p[0]; y1 = p[1]; x2 = p[2]; y2 = p[3] }
     override fun center() = floatArrayOf((x1 + x2) / 2, (y1 + y2) / 2)
+    override fun mirror(c: Float, horizontal: Boolean) {
+        if (horizontal) { x1 = 2 * c - x1; x2 = 2 * c - x2 } else { y1 = 2 * c - y1; y2 = 2 * c - y2 }
+        bend = -bend
+        fun m(side: Int) = if (side < 0) side else if (horizontal) (if (side % 2 == 0) (side + 2) % 4 else side) else (if (side % 2 == 1) (side + 2) % 4 else side)
+        fromSide = m(fromSide); toSide = m(toSide)
+    }
     override fun keyPoints() = floatArrayOf(x1, y1, x2, y2) + center()
     override fun edges() = if (kind == LineKind.STRAIGHT) floatArrayOf(x1, y1, x2, y2) else FloatArray(0)
     override fun toJson(): JSONObject = json("line", floatArrayOf(x1, y1, x2, y2, head)).apply {
@@ -358,6 +366,7 @@ class EllipseShape(var cx: Float, var cy: Float, var rx: Float, var ry: Float, v
     }
     override fun transform(ax: Float, ay: Float, k: Float, dx: Float, dy: Float) { cx = ax + (cx - ax) * k + dx; cy = ay + (cy - ay) * k + dy; rx *= k; ry *= k }
     override fun rotate(a: Float, cx: Float, cy: Float) { val p = floatArrayOf(this.cx, this.cy); rotatePts(p, a, cx, cy); this.cx = p[0]; this.cy = p[1]; rot += a }
+    override fun mirror(c: Float, horizontal: Boolean) { if (horizontal) cx = 2 * c - cx else cy = 2 * c - cy; rot = -rot }
     override fun center() = floatArrayOf(cx, cy)
     override fun indicators(): FloatArray { val h = handles(); return floatArrayOf(h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]) }
     override fun toJson() = json("ellipse", floatArrayOf(cx, cy, rx, ry, rot)).put("id", id)
@@ -413,6 +422,7 @@ class RectShape(var cx: Float, var cy: Float, var w: Float, var h: Float, var ro
     }
     override fun transform(ax: Float, ay: Float, k: Float, dx: Float, dy: Float) { cx = ax + (cx - ax) * k + dx; cy = ay + (cy - ay) * k + dy; w *= k; h *= k }
     override fun rotate(a: Float, cx: Float, cy: Float) { val p = floatArrayOf(this.cx, this.cy); rotatePts(p, a, cx, cy); this.cx = p[0]; this.cy = p[1]; rot += a }
+    override fun mirror(c: Float, horizontal: Boolean) { if (horizontal) cx = 2 * c - cx else cy = 2 * c - cy; rot = -rot }
     override fun center() = floatArrayOf(cx, cy)
     override fun indicators(): FloatArray { val c = corners(); return floatArrayOf(c[0], c[1], c[4], c[5], c[2], c[3], c[6], c[7]) }
     override fun edges(): FloatArray { val c = corners(); return floatArrayOf(c[0], c[1], c[2], c[3], c[2], c[3], c[4], c[5], c[4], c[5], c[6], c[7], c[6], c[7], c[0], c[1]) }
@@ -437,6 +447,7 @@ class RegularShape(val n: Int, var cx: Float, var cy: Float, var r: Float, var r
     }
     override fun transform(ax: Float, ay: Float, k: Float, dx: Float, dy: Float) { cx = ax + (cx - ax) * k + dx; cy = ay + (cy - ay) * k + dy; r *= k }
     override fun rotate(a: Float, cx: Float, cy: Float) { val p = floatArrayOf(this.cx, this.cy); rotatePts(p, a, cx, cy); this.cx = p[0]; this.cy = p[1]; rot += a }
+    override fun mirror(c: Float, horizontal: Boolean) { if (horizontal) { cx = 2 * c - cx; rot = PI.toFloat() - rot } else { cy = 2 * c - cy; rot = -rot } }
     override fun center() = floatArrayOf(cx, cy)
     override fun edges(): FloatArray { val v = vertices(); return FloatArray(4 * n) { k -> val e = k / 4; val j = if (k % 4 < 2) e else (e + 1) % n; v[2 * j + k % 2] } }
     override fun toJson() = json("regular", floatArrayOf(cx, cy, r, rot)).put("n", n).put("id", id)
@@ -455,6 +466,7 @@ class PolyShape(var pts: FloatArray, override val closed: Boolean, private var l
         while (i < pts.size) { pts[i] = ax + (pts[i] - ax) * k + dx; pts[i + 1] = ay + (pts[i + 1] - ay) * k + dy; i += 2 }
     }
     override fun rotate(a: Float, cx: Float, cy: Float) = rotatePts(pts, a, cx, cy)
+    override fun mirror(c: Float, horizontal: Boolean) { var i = if (horizontal) 0 else 1; while (i < pts.size) { pts[i] = 2 * c - pts[i]; i += 2 } }
     override fun center() = centroid(pts)
     override fun edges(): FloatArray {
         val n = pts.size / 2; val segs = if (closed) n else n - 1

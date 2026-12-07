@@ -546,6 +546,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         for (k in strokes.indices.reversed()) {
             val st = strokes[k]
             if (hlOnly && !Families.isHighlighter(st.brush.family)) continue
+            if (st in lockedStrokes) continue             // locked ink cannot be erased
             if (!hits(st)) continue
             val pieces = if (partial) cut(st, p[0], p[1], r) else emptyList()
             if (partial && pieces.size == 1 && pieces[0] === st) continue   // no input point inside: nothing to cut
@@ -1237,18 +1238,26 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     /** Shapes as JSON keyed by stroke index (stored beside ink.bin). */
     fun shapesJson(): String {
         val a = org.json.JSONArray()
-        for ((i, st) in strokes.withIndex()) shapes[st]?.let { a.put(it.toJson().put("i", i)) }
+        for ((i, st) in strokes.withIndex()) {
+            shapes[st]?.let { a.put(it.toJson().put("i", i)) }
+            val g = strokeGroup[st]; val lk = st in lockedStrokes
+            if (g != null || lk) a.put(org.json.JSONObject().put("t", "meta").put("i", i).apply { if (g != null) put("g", g); if (lk) put("lock", true) })
+        }
         return a.toString()
     }
 
     fun restoreShapes(json: String?) {
-        shapes.clear()
+        shapes.clear(); strokeGroup.clear(); lockedStrokes.clear()
         if (json.isNullOrEmpty()) return
         runCatching {
             val a = org.json.JSONArray(json)
             for (k in 0 until a.length()) {
                 val o = a.getJSONObject(k); val i = o.getInt("i")
-                if (i in strokes.indices) Shape.fromJson(o)?.let { shapes[strokes[i]] = it }
+                if (i !in strokes.indices) continue
+                if (o.optString("t") == "meta") {
+                    if (o.has("g")) strokeGroup[strokes[i]] = o.getLong("g")
+                    if (o.optBoolean("lock")) lockedStrokes.add(strokes[i])
+                } else Shape.fromJson(o)?.let { shapes[strokes[i]] = it }
             }
         }
     }
@@ -1412,6 +1421,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
 
     private fun beginItemDrag(h: IDrag, pointerId: Int, sx: Float, sy: Float) {
         val it = selItem ?: return
+        if (it.locked) { onLockedTouch?.invoke(); return }
         iDrag = h; iPointer = pointerId; iBefore = snapshotItems(); iStart = it.copy(); iChanged = false
         val w = toWorld(sx, sy); iStartX = w[0]; iStartY = w[1]
         notifyItem(); layer.invalidate()
@@ -1519,9 +1529,15 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         dragX0 = w[0]; dragY0 = w[1]; selDx = 0f; selDy = 0f; selK = 1f
         if (!selEmpty()) {
             val hr = 24 * d / s
-            if (kotlin.math.hypot(w[0] - selBounds.right, w[1] - selBounds.bottom) < hr) { drag = Drag.RESIZE; return }
+            if (kotlin.math.hypot(w[0] - selBounds.right, w[1] - selBounds.bottom) < hr) {
+                if (selectionLocked) { drag = Drag.NONE; onLockedTouch?.invoke(); return }
+                drag = Drag.RESIZE; return
+            }
             val pad = 10 * d / s
-            if (w[0] in selBounds.left - pad..selBounds.right + pad && w[1] in selBounds.top - pad..selBounds.bottom + pad) { drag = Drag.MOVE; notifySelection(true); return }
+            if (w[0] in selBounds.left - pad..selBounds.right + pad && w[1] in selBounds.top - pad..selBounds.bottom + pad) {
+                if (selectionLocked) { drag = Drag.NONE; onLockedTouch?.invoke(); return }       // locked: stays put
+                drag = Drag.MOVE; notifySelection(true); return
+            }
         }
         clearSelection()
         drag = Drag.DRAW; lassoPts.clear(); lassoPts.add(w[0]); lassoPts.add(w[1])
@@ -1554,6 +1570,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 } else lassoPts.toFloatArray()
                 lassoPts.clear()
                 lassoPick(poly, lassoMode == LassoMode.RECT)
+                expandGroups()
                 updateSelBounds()
             }
             Drag.MOVE, Drag.RESIZE -> if (selDx != 0f || selDy != 0f || selK != 1f) {
@@ -1658,7 +1675,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         for (it in selItems) { val b = it.bounds(); if (selBounds.isEmpty) selBounds.set(b) else selBounds.union(b) }
     }
 
-    private fun transformed(st: Stroke, ax: Float, ay: Float, k: Float, dx: Float, dy: Float, color: Int? = null): Stroke {
+    private fun transformed(st: Stroke, ax: Float, ay: Float, k: Float, dx: Float, dy: Float, color: Int? = null, size: Float? = null): Stroke {
         val inputs = st.inputs; val p = StrokeInput(); val batch = MutableStrokeInputBatch()
         for (i in 0 until inputs.size) {
             inputs.populate(i, p)
@@ -1667,8 +1684,121 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             batch.add(p)
         }
         val b = st.brush
-        val brush = Brush.createWithColorIntArgb(b.family, color ?: b.colorIntArgb, b.size * k, b.epsilon)
+        val brush = Brush.createWithColorIntArgb(b.family, color ?: b.colorIntArgb, size ?: (b.size * k), b.epsilon)
         return Stroke(brush, batch.toImmutable())
+    }
+
+    /** Mirror image of a stroke across x = c ([horizontal]) or y = c. */
+    private fun mirrored(st: Stroke, c: Float, horizontal: Boolean): Stroke {
+        val inputs = st.inputs; val p = StrokeInput(); val batch = MutableStrokeInputBatch()
+        for (i in 0 until inputs.size) {
+            inputs.populate(i, p)
+            p.update(if (horizontal) 2 * c - p.x else p.x, if (horizontal) p.y else 2 * c - p.y, p.elapsedTimeMillis, p.toolType,
+                p.strokeUnitLengthCm, p.pressure, p.tiltRadians, p.orientationRadians)
+            batch.add(p)
+        }
+        return Stroke(st.brush, batch.toImmutable())
+    }
+
+    // ---- groups and locks (lessons round 4): kept per stroke, saved with the shapes (shapes.json "meta" rows) ----
+    private val strokeGroup = IdentityHashMap<Stroke, Long>()
+    private val lockedStrokes: MutableSet<Stroke> = java.util.Collections.newSetFromMap(IdentityHashMap())
+
+    /** The pen tried to move a locked selection. */
+    var onLockedTouch: (() -> Unit)? = null
+    val selectionLocked get() = selection.any { it in lockedStrokes } || selItems.any { it.locked }
+    /** All selected things are one group. */
+    val selectionGrouped: Boolean get() {
+        val g = (selection.map { strokeGroup[it] ?: 0L } + selItems.map { it.group }).toSet()
+        return g.size == 1 && g.first() != 0L && selection.size + selItems.size > 1
+    }
+    val selectionCount get() = selection.size + selItems.size
+
+    fun setSelectionLocked(lock: Boolean) {
+        for (st in selection) if (lock) lockedStrokes.add(st) else lockedStrokes.remove(st)
+        val before = snapshotItems()
+        for (it in selItems) it.locked = lock
+        if (selItems.isNotEmpty()) push(Act.Items(before, snapshotItems())) else { dirty = true; onHistoryChanged?.invoke() }
+        notifySelection()
+    }
+
+    fun groupSelection(group: Boolean) {
+        val g = if (group) Shape.newId() else 0L
+        for (st in selection) if (g == 0L) strokeGroup.remove(st) else strokeGroup[st] = g
+        val before = snapshotItems()
+        for (it in selItems) it.group = g
+        if (selItems.isNotEmpty()) push(Act.Items(before, snapshotItems())) else { dirty = true; onHistoryChanged?.invoke() }
+        notifySelection()
+    }
+
+    /** The lasso picks whole groups. */
+    private fun expandGroups() {
+        val gs = HashSet<Long>()
+        for (st in selection) strokeGroup[st]?.let { gs.add(it) }
+        for (it in selItems) if (it.group != 0L) gs.add(it.group)
+        if (gs.isEmpty()) return
+        for (st in strokes) if (strokeGroup[st] in gs && selection.none { it === st }) selection.add(st)
+        for (it in items) if (it.group in gs && selItems.none { x -> x === it }) selItems.add(it)
+    }
+
+    /** Mirror image copies of the selection, on top of it and selected (an enantiomer in one tap). */
+    fun mirrorSelection(horizontal: Boolean) {
+        if (selEmpty()) return
+        val c = if (horizontal) selBounds.centerX() else selBounds.centerY()
+        val idMap = HashMap<Long, Long>()
+        val copies = selection.map { st ->
+            mirrored(st, c, horizontal).also { n ->
+                shapes[st]?.let { shapes[n] = it.copy().apply { mirror(c, horizontal); val nid = Shape.newId(); idMap[id] = nid; id = nid } }
+            }
+        }
+        for (n in copies) (shapes[n] as? LineShape)?.let { l -> l.fromId = idMap[l.fromId] ?: 0L; l.toId = idMap[l.toId] ?: 0L }
+        strokes.addAll(copies); growPagesFor(copies)
+        val itemsBefore = if (selItems.isNotEmpty()) snapshotItems() else null
+        val itemCopies = selItems.map { it.copy(java.util.UUID.randomUUID().toString()).apply {
+            group = 0L; locked = false
+            if (horizontal) { cx = 2 * c - cx; rot = -rot } else { cy = 2 * c - cy; rot = Math.PI.toFloat() - rot }
+            if (type != ItemType.NOTE) flip = !flip
+        } }
+        items.addAll(itemCopies)
+        pushWithItems(Act.Edit(emptyList(), copies), itemsBefore)
+        selection.clear(); selection.addAll(copies); selItems.clear(); selItems.addAll(itemCopies)
+        updateSelBounds(); layer.invalidate(); notifySelection()
+    }
+
+    /** Brings the selection in front of everything else (or sends it behind). */
+    fun orderSelection(front: Boolean) {
+        if (selEmpty()) return
+        val sel: Set<Stroke> = java.util.Collections.newSetFromMap(IdentityHashMap<Stroke, Boolean>()).apply { addAll(selection) }
+        // Moving = removing some strokes and adding the same strokes again at the end.
+        val moving = strokes.withIndex().filter { (it.value in sel) == front }.map { it.value to it.index }
+        for (r in moving.asReversed()) strokes.removeAt(r.second)
+        strokes.addAll(moving.map { it.first })
+        val itemsBefore = if (selItems.isNotEmpty()) snapshotItems() else null
+        if (selItems.isNotEmpty()) {
+            val (selected, rest) = items.partition { x -> selItems.any { it === x } }
+            items.clear(); if (front) { items.addAll(rest); items.addAll(selected) } else { items.addAll(selected); items.addAll(rest) }
+        }
+        pushWithItems(Act.Edit(moving, moving.map { it.first }), itemsBefore)
+        layer.invalidate(); notifySelection()
+    }
+
+    /** Pen width of the selected ink (highlighter strokes too), in page units. */
+    fun resizeSelectionWidth(size: Float) = replaceSelection({ st -> transformed(st, 0f, 0f, 1f, 0f, 0f, size = size) })
+
+    /** The selection drawn into a transparent picture (for "save as sticker"), at most [maxPx] on its long side. */
+    fun selectionBitmap(maxPx: Int = 600): android.graphics.Bitmap? {
+        if (selEmpty()) return null
+        val b = RectF(selBounds); val pad = 8f; b.inset(-pad, -pad)
+        val k = minOf(maxPx / b.width().coerceAtLeast(1f), maxPx / b.height().coerceAtLeast(1f), 3f)
+        val w = (b.width() * k).toInt().coerceAtLeast(1); val h = (b.height() * k).toInt().coerceAtLeast(1)
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val tm = Matrix().apply { setTranslate(-b.left, -b.top); postScale(k, k) }
+        c.concat(tm)
+        for (it in items) if (selItems.any { x -> x === it }) itemPainter.draw(c, it)
+        for (hlPass in booleanArrayOf(true, false)) for (st in strokes)
+            if (Families.isHighlighter(st.brush.family) == hlPass && selection.any { it === st }) layer.renderer.draw(c, st, tm)
+        return bmp
     }
 
     /** Replaces every selected stroke by f(stroke), as one undoable step; the new strokes stay selected. */
@@ -1680,6 +1810,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         for (r in removed) {
             val n = f(r.first); added += n
             shapes[r.first]?.let { sh -> shapes[n] = sh.copy().also(g) }   // shapes stay editable after a move / recolour
+            strokeGroup[r.first]?.let { strokeGroup[n] = it }
+            if (r.first in lockedStrokes) lockedStrokes.add(n)
         }
         strokes.addAll(added)
         selection.clear(); selection.addAll(added); updateSelBounds()
@@ -1722,9 +1854,12 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         }
         // Copied connectors join the copies of their shapes; an end whose shape was not copied comes loose.
         for (n in copies) (shapes[n] as? LineShape)?.let { c -> c.fromId = idMap[c.fromId] ?: 0L; c.toId = idMap[c.toId] ?: 0L }
+        val gMap = HashMap<Long, Long>()      // a copied group is a new group
+        for ((st, n) in selection.zip(copies)) strokeGroup[st]?.let { strokeGroup[n] = gMap.getOrPut(it) { Shape.newId() } }
         strokes.addAll(copies); growPagesFor(copies)
         val itemsBefore = if (selItems.isNotEmpty()) snapshotItems() else null
-        val itemCopies = selItems.map { it.copy(java.util.UUID.randomUUID().toString()).apply { cx += off; cy += off } }
+        val itemCopies = selItems.map { it.copy(java.util.UUID.randomUUID().toString()).apply {
+            cx += off; cy += off; locked = false; if (group != 0L) group = gMap.getOrPut(group) { Shape.newId() } } }
         items.addAll(itemCopies); for (it in itemCopies) growPagesForRect(it.bounds())
         pushWithItems(Act.Edit(emptyList(), copies), itemsBefore)
         selection.clear(); selection.addAll(copies); selItems.clear(); selItems.addAll(itemCopies)

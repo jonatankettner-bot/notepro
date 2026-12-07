@@ -34,7 +34,16 @@ class PageItem(
     var cx: Float, var cy: Float, var w: Float, var h: Float, var rot: Float = 0f,
     var file: String = "", var sticker: String = "", var text: String = "", var color: Int = NOTE_COLORS[0],
 ) {
-    fun copy(newId: String = id) = PageItem(newId, type, cx, cy, w, h, rot, file, sticker, text, color)
+    /** Group id (0 = none): the lasso picks a whole group together. */
+    var group = 0L
+    /** Locked: cannot be moved by the lasso. */
+    var locked = false
+    /** Mirrored left-right (pictures and stickers). */
+    var flip = false
+
+    fun copy(newId: String = id) = PageItem(newId, type, cx, cy, w, h, rot, file, sticker, text, color).also {
+        it.group = group; it.locked = locked; it.flip = flip
+    }
 
     /** Corners x,y: top-left, top-right, bottom-right, bottom-left (before rotation, in that order). */
     fun corners(): FloatArray {
@@ -53,14 +62,29 @@ class PageItem(
     fun toJson(): JSONObject = JSONObject().put("id", id).put("type", type.name).put("cx", cx.toDouble()).put("cy", cy.toDouble())
         .put("w", w.toDouble()).put("h", h.toDouble()).put("rot", rot.toDouble()).put("file", file).put("sticker", sticker)
         .put("text", text).put("color", color)
+        .apply { if (group != 0L) put("g", group); if (locked) put("lock", true); if (flip) put("flip", true) }
 
     companion object {
         fun fromJson(o: JSONObject): PageItem? = runCatching {
             PageItem(o.getString("id"), ItemType.valueOf(o.getString("type")), o.getDouble("cx").toFloat(), o.getDouble("cy").toFloat(),
                 o.getDouble("w").toFloat(), o.getDouble("h").toFloat(), o.optDouble("rot", 0.0).toFloat(), o.optString("file"),
-                o.optString("sticker"), o.optString("text"), o.optInt("color", NOTE_COLORS[0]))
+                o.optString("sticker"), o.optString("text"), o.optInt("color", NOTE_COLORS[0])).apply {
+                group = o.optLong("g", 0L); locked = o.optBoolean("lock", false); flip = o.optBoolean("flip", false)
+            }
         }.getOrNull()
     }
+}
+
+/** "My stickers": pictures saved from a selection (lessons round 4), PNG files in filesDir/stickers. */
+object MyStickers {
+    fun dir(ctx: android.content.Context) = java.io.File(ctx.filesDir, "stickers").apply { mkdirs() }
+    fun save(ctx: android.content.Context, bmp: Bitmap): java.io.File {
+        val f = java.io.File(dir(ctx), "mine_${System.currentTimeMillis()}.png")
+        f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return f
+    }
+    fun list(ctx: android.content.Context): List<java.io.File> =
+        dir(ctx).listFiles { f -> f.name.endsWith(".png") }?.sortedByDescending { it.lastModified() } ?: emptyList()
 }
 
 /** Draws items (in page units; the canvas already has the page transform). */
@@ -88,6 +112,7 @@ class ItemPainter(private val loadImage: (String) -> Bitmap?) {
         c.save()
         c.translate(it.cx, it.cy); c.rotate(Math.toDegrees(it.rot.toDouble()).toFloat())
         r.set(-it.w / 2, -it.h / 2, it.w / 2, it.h / 2)
+        if (it.flip && it.type != ItemType.NOTE) c.scale(-1f, 1f)
         when (it.type) {
             ItemType.IMAGE -> {
                 val b = loadImage(it.file)

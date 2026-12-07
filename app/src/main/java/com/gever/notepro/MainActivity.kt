@@ -157,13 +157,31 @@ class MainActivity : Activity() {
             text = label; textSize = 14f; setTextColor(INK); setPadding(dp(14), dp(10), dp(14), dp(10))
             setOnClickListener { onClick(it) }
         }
-        selMenu.addView(selBtn("צבע") { showRecolor(it) })
-        selMenu.addView(selBtn("שכפול") { canvas.duplicateSelection() })
-        selMenu.addView(selBtn("מחיקה") { canvas.deleteSelection() })
+        // Selection menu (lessons round 4): style, duplicate, group, lock, more (mirror copy, order, save as sticker), delete.
+        fun buildSelMenu() {
+            selMenu.removeAllViews()
+            selMenu.addView(selBtn("סגנון") { showRecolor(it) })
+            selMenu.addView(selBtn("שכפול") { canvas.duplicateSelection() })
+            if (canvas.selectionCount > 1)
+                selMenu.addView(if (canvas.selectionGrouped) selBtn("פירוק קבוצה") { canvas.groupSelection(false) }
+                                else selBtn("קבוצה") { canvas.groupSelection(true) })
+            selMenu.addView(if (canvas.selectionLocked) selBtn("🔓 שחרור") { canvas.setSelectionLocked(false) }
+                            else selBtn("🔒 נעילה") { canvas.setSelectionLocked(true) })
+            selMenu.addView(selBtn("עוד ▾") { v -> showMenu(v, listOf(
+                MenuItem("עותק במראה (ימין↔שמאל)") { canvas.mirrorSelection(true) },
+                MenuItem("עותק במראה (למעלה↕למטה)") { canvas.mirrorSelection(false) },
+                MenuItem("הבאה לחזית", separatorBefore = true) { canvas.orderSelection(true) },
+                MenuItem("שליחה לרקע") { canvas.orderSelection(false) },
+                MenuItem("שמירה כמדבקה", separatorBefore = true) { saveSelectionAsSticker() },
+            )) })
+            selMenu.addView(selBtn("מחיקה") { canvas.deleteSelection() })
+        }
         root.addView(selMenu, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT))
+        canvas.onLockedTouch = { Toast.makeText(this, "הבחירה נעולה. \"שחרור\" בתפריט מאפשר להזיז אותה.", Toast.LENGTH_SHORT).show() }
         canvas.onSelectionChanged = { r ->
             if (r == null) selMenu.visibility = View.GONE
             else {
+                buildSelMenu()
                 selMenu.visibility = View.VISIBLE
                 selMenu.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
                 val w = selMenu.measuredWidth; val h = selMenu.measuredHeight
@@ -683,9 +701,28 @@ class MainActivity : Activity() {
     }
 
     /** Colour grid for recolouring the lasso selection. */
+    private fun saveSelectionAsSticker() {
+        val bmp = canvas.selectionBitmap() ?: return
+        MyStickers.save(this, bmp)
+        Toast.makeText(this, "נשמר במדבקות שלי", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Style of the selection: colour and pen width (lessons: Notability's Style changes both at once). */
     private fun showRecolor(anchor: View) {
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(TextView(this).apply { text = "צבע לבחירה"; textSize = 15f; setTextColor(INK); textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
+        content.addView(TextView(this).apply { text = "עובי"; textSize = 15f; setTextColor(INK); textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
+        val widths = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        var pw0: PopupWindow? = null
+        for (w in floatArrayOf(1.5f, 3f, 4.5f, 7f, 10f, 14f)) widths.addView(object : View(this) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK }
+            override fun onDraw(c: Canvas) { c.drawCircle(width / 2f, height / 2f, (1.2f + w * 0.55f) * d, p) }
+        }.apply {
+            background = pressable(this@MainActivity, 12f)
+            contentDescription = "עובי $w"
+            setOnClickListener { canvas.resizeSelectionWidth(w); pw0?.dismiss() }
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        content.addView(widths, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4); bottomMargin = dp(8) })
+        content.addView(TextView(this).apply { text = "צבע"; textSize = 15f; setTextColor(INK); textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
         val grid = GridLayout(this).apply { columnCount = 8 }
         var pw: PopupWindow? = null
         for (c in COLOR_PAGES[0] + COLOR_PAGES[2]) grid.addView(SwatchView(this, c, false, chevron = false).apply {
@@ -693,7 +730,7 @@ class MainActivity : Activity() {
             setOnClickListener { canvas.recolorSelection(c); prefs.addRecentColor(c); pw?.dismiss() }
         })
         content.addView(grid, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
-        pw = showPopover(anchor, content)
+        pw = showPopover(anchor, content); pw0 = pw
     }
 
     /** Tool icon with a small bar under it in the tool's current colour (pens / highlighter). */

@@ -130,6 +130,11 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   routes become elbows) inside the same undo step; while a handle is dragged they follow live
   (`dragConnBefore`). A line end dropped on a shape attaches to it (`attachEnds`), dragged off comes loose.
   Duplicating gives the copies new ids and re-links copied connectors.
+  Selection menu (lessons round 4): סגנון (width + colour), שכפול, קבוצה / פירוק קבוצה, נעילה / שחרור,
+  עוד ▾ (mirror copy ↔ / ↕, front / back, save as sticker), מחיקה. Groups and locks of strokes live in
+  `strokeGroup` / `lockedStrokes` and are saved as `{"t":"meta","i":…,"g":…,"lock":true}` rows in shapes.json;
+  items carry `group` / `locked` / `flip`. The lasso picks whole groups (`expandGroups`); locked things can't be
+  moved or erased. Saved stickers: `MyStickers` (filesDir/stickers/*.png).
 - `Items.kt` — page items under the ink: pictures (gallery / camera, copied into notes/<id>/media/,
   ≤2048 px, EXIF-upright), stickers (emoji in 4 topics, drawn as bitmaps) and sticky notes (coloured card
   with text). Saved in notes/<id>/items.json. On the canvas (NoteCanvasView "page items"): a finger tap
