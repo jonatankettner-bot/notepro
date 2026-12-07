@@ -17,6 +17,8 @@ import kotlin.math.sqrt
 private const val TAU = (2 * PI).toFloat()
 private const val HALF_PI = (PI / 2).toFloat()
 private fun deg(d: Float) = d * PI.toFloat() / 180f
+/** Each side of an arrow head leaves the line at this angle. */
+private val ARROW_HALF_ANGLE = deg(28f)
 
 /** Angle a moved onto the nearest multiple of [step] (+ [offset]) when it is within [tol]. */
 private fun snapAngle(a: Float, step: Float, tol: Float, offset: Float = 0f): Float {
@@ -99,7 +101,7 @@ sealed class Shape {
         fun fromJson(o: JSONObject): Shape? = runCatching {
             val a = o.getJSONArray("p"); val p = FloatArray(a.length()) { a.getDouble(it).toFloat() }
             when (o.getString("t")) {
-                "line" -> LineShape(p[0], p[1], p[2], p[3])
+                "line" -> LineShape(p[0], p[1], p[2], p[3], if (p.size > 4) p[4] else 0f)
                 "ellipse" -> EllipseShape(p[0], p[1], p[2], p[3], p[4])
                 "rect" -> RectShape(p[0], p[1], p[2], p[3], p[4])
                 "regular" -> RegularShape(o.getInt("n"), p[0], p[1], p[2], p[3])
@@ -112,21 +114,39 @@ sealed class Shape {
     }
 }
 
-class LineShape(var x1: Float, var y1: Float, var x2: Float, var y2: Float) : Shape() {
-    override val name get() = when { abs(y1 - y2) < 0.01f -> "קו אופקי"; abs(x1 - x2) < 0.01f -> "קו אנכי"; else -> "קו ישר" }
+/** A straight line; with [head] > 0 it is an arrow pointing at (x2, y2) with an open "V" head [head] long. */
+class LineShape(var x1: Float, var y1: Float, var x2: Float, var y2: Float, var head: Float = 0f) : Shape() {
+    override val name get() = when {
+        head > 0f -> "חץ"
+        abs(y1 - y2) < 0.01f -> "קו אופקי"; abs(x1 - x2) < 0.01f -> "קו אנכי"; else -> "קו ישר"
+    }
     override val closed get() = false
     override val rotatable get() = false
-    override fun copy() = LineShape(x1, y1, x2, y2)
-    override fun outline(step: Float) = densify(floatArrayOf(x1, y1, x2, y2), false, step)
+    override fun copy() = LineShape(x1, y1, x2, y2, head)
+    override fun outline(step: Float): FloatArray {
+        if (head <= 0f) return densify(floatArrayOf(x1, y1, x2, y2), false, step)
+        val b = barbs()
+        // tail -> tip -> barb 1, back to the tip -> barb 2: one stroke, like drawing it by hand.
+        return densify(floatArrayOf(x1, y1, x2, y2, b[0], b[1], x2, y2, b[2], b[3]), false, step)
+    }
+    /** The two ends of the arrow head (x,y,x,y). The head never takes more than 45% of the line. */
+    fun barbs(): FloatArray {
+        val len = hypot(x2 - x1, y2 - y1).coerceAtLeast(1e-3f)
+        val h = min(head, 0.45f * len)
+        val ux = (x1 - x2) / len; val uy = (y1 - y2) / len          // from the tip back toward the tail
+        val c = cos(ARROW_HALF_ANGLE); val s = sin(ARROW_HALF_ANGLE)
+        return floatArrayOf(x2 + h * (ux * c - uy * s), y2 + h * (ux * s + uy * c), x2 + h * (ux * c + uy * s), y2 + h * (-ux * s + uy * c))
+    }
     override fun handles() = floatArrayOf(x1, y1, x2, y2)
     override fun moveHandle(i: Int, x: Float, y: Float) { if (i == 0) { x1 = x; y1 = y } else { x2 = x; y2 = y } }
     override fun transform(ax: Float, ay: Float, k: Float, dx: Float, dy: Float) {
         x1 = ax + (x1 - ax) * k + dx; y1 = ay + (y1 - ay) * k + dy; x2 = ax + (x2 - ax) * k + dx; y2 = ay + (y2 - ay) * k + dy
+        head *= k
     }
     override fun rotate(a: Float, cx: Float, cy: Float) { val p = floatArrayOf(x1, y1, x2, y2); rotatePts(p, a, cx, cy); x1 = p[0]; y1 = p[1]; x2 = p[2]; y2 = p[3] }
     override fun center() = floatArrayOf((x1 + x2) / 2, (y1 + y2) / 2)
     override fun edges() = floatArrayOf(x1, y1, x2, y2)
-    override fun toJson() = json("line", floatArrayOf(x1, y1, x2, y2))
+    override fun toJson() = json("line", if (head > 0f) floatArrayOf(x1, y1, x2, y2, head) else floatArrayOf(x1, y1, x2, y2))
 }
 
 class EllipseShape(var cx: Float, var cy: Float, var rx: Float, var ry: Float, var rot: Float) : Shape() {
@@ -281,7 +301,9 @@ object ShapeRecognizer {
         val diag = hypot(maxX - minX, maxY - minY)
         if (diag < 18 * u) return null
         val len = pathLength(raw)
-        val p = resample(raw, 96)
+        // Dense enough that a corner is not cut off (a coarse resample shaved the corners of thin boxes).
+        val p = resample(raw, (len / (3 * u)).toInt().coerceIn(96, 600))
+        arrow(p, len, u)?.let { return it }
         val gap = hypot(p[0] - p[p.size - 2], p[1] - p[p.size - 1])
         return if (gap < max(0.2f * len, 10 * u) && len > 1.8f * diag) closedShape(p, len, diag, u) else openShape(p, len, diag, u)
     }
@@ -294,16 +316,91 @@ object ShapeRecognizer {
         if (chord < 16 * u) return null
         var maxDev = 0f
         for (k in 0 until n) maxDev = max(maxDev, distToLine(p[2 * k], p[2 * k + 1], x0, y0, x1, y1))
-        if (maxDev <= max(0.06f * chord, 5 * u)) return snapLine(LineShape(x0, y0, x1, y1))
-        val idx = mutableListOf(0); dp(p, 0, n - 1, max(0.045f * len, 4 * u), idx); idx += n - 1
+        // A zigzag (a spring, a resistor) crosses its chord again and again: never flatten it into a line.
+        val zig = crossings(p, x0, y0, x1, y1, max(0.015f * chord, 3 * u)) >= 3
+        if (!zig && maxDev <= max(0.06f * chord, 5 * u)) return snapLine(LineShape(x0, y0, x1, y1))
+        val idx = mutableListOf(0); dp(p, 0, n - 1, if (zig) max(0.02f * len, 3 * u) else max(0.045f * len, 4 * u), idx); idx += n - 1
         var v = idx.sorted().flatMap { listOf(p[2 * it], p[2 * it + 1]) }.toFloatArray()
         v = mergeStraight(v, false, 160f)
         val segs = v.size / 2 - 1
-        if (segs !in 2..8) return null
+        if (segs !in 2..(if (zig) 16 else 8)) return null
         for (k in 0 until segs) if (hypot(v[2 * k + 2] - v[2 * k], v[2 * k + 3] - v[2 * k + 1]) < 12 * u) return null
         if (meanDistToPoly(p, v, false) / diag > 0.025f) return null
         if (!segmentsStraight(p, v, false, 0.06f, u)) return null      // an arc or a curve stays freehand
         return PolyShape(v, false, "קו שבור")
+    }
+
+    /** How many times the stroke swaps sides of the line (x0,y0)-(x1,y1), counting only excursions beyond [tol]. */
+    private fun crossings(p: FloatArray, x0: Float, y0: Float, x1: Float, y1: Float, tol: Float): Int {
+        val l = hypot(x1 - x0, y1 - y0); if (l < 1e-3f) return 0
+        val n = p.size / 2
+        // Measured around the stroke's mean offset, so a zigzag drawn on one side of its chord still counts.
+        val sd0 = FloatArray(n) { k -> ((x1 - x0) * (p[2 * k + 1] - y0) - (y1 - y0) * (p[2 * k] - x0)) / l }
+        val mean = sd0.average().toFloat()
+        var side = 0; var count = 0
+        for (k in 0 until n) {
+            val sd = sd0[k] - mean
+            val sNow = if (sd > tol) 1 else if (sd < -tol) -1 else 0
+            if (sNow != 0 && sNow != side) { if (side != 0) count++; side = sNow }
+        }
+        return count
+    }
+
+    // ---------------- one-stroke arrows ----------------
+    /**
+     * An arrow drawn in one stroke (owner's lesson, 2026-12): shaft first (tail -> tip -> one barb [-> tip] -> other
+     * barb, or a closed triangle head), or head first (barb -> tip -> barb -> back to the middle -> down the shaft).
+     * The shaft is the longest straight run; everything else must sit at one end of it, reach both sides of
+     * the shaft and lean back from the tip.
+     */
+    private fun arrow(p: FloatArray, len: Float, u: Float): LineShape? {
+        val n = p.size / 2
+        val idx = mutableListOf(0); dp(p, 0, n - 1, max(0.03f * len, 3 * u), idx); idx += n - 1
+        val v = idx.distinct().sorted()
+        if (v.size !in 3..9) return null
+        fun px(i: Int) = p[2 * i]
+        fun py(i: Int) = p[2 * i + 1]
+        var best = -1; var bl = 0f; var second = 0f
+        for (k in 0 until v.size - 1) {
+            val l = hypot(px(v[k + 1]) - px(v[k]), py(v[k + 1]) - py(v[k]))
+            if (l > bl) { second = bl; bl = l; best = k } else if (l > second) second = l
+        }
+        if (best < 0 || bl < 0.4f * len || second > 0.75f * bl || bl < 30 * u) return null
+        val a = v[best]; val b = v[best + 1]
+        for (k in a..b) if (distToSeg(px(k), py(k), px(a), py(a), px(b), py(b)) > max(0.05f * bl, 4 * u)) return null
+        // Which end carries the head: the far-reaching points before the shaft (head first) or after it (shaft first).
+        fun reach(from: Int, to: Int, ex: Float, ey: Float): Float { var r = 0f; for (k in from..to) r = max(r, hypot(px(k) - ex, py(k) - ey)); return r }
+        val before = if (a > 0) reach(0, a - 1, px(a), py(a)) else 0f
+        val after = if (b < n - 1) reach(b + 1, n - 1, px(b), py(b)) else 0f
+        val small = 0.1f * bl
+        val headFirst = when {
+            before > small && after <= small -> true
+            after > small && before <= small -> false
+            else -> return null
+        }
+        val hi = if (headFirst) a else b; val ti = if (headFirst) b else a
+        val hx = px(hi); val hy = py(hi); val tx = px(ti); val ty = py(ti)
+        val dx = (hx - tx) / bl; val dy = (hy - ty) / bl          // unit vector tail -> head
+        val range = if (headFirst) 0 until a else (b + 1) until n
+        // Along the shaft (t, forward = past the head end) and across it (s).
+        var tipT = 0f; var tipS = 0f
+        for (k in range) { val t = (px(k) - hx) * dx + (py(k) - hy) * dy; if (t > tipT) { tipT = t; tipS = (px(k) - hx) * -dy + (py(k) - hy) * dx } }
+        if (tipT > 0.45f * bl || abs(tipS) > 0.12f * bl) return null
+        var sMax = 0f; var sMin = 0f; var tAtMax = 0f; var tAtMin = 0f
+        for (k in range) {
+            val t = (px(k) - hx) * dx + (py(k) - hy) * dy; val sv = (px(k) - hx) * -dy + (py(k) - hy) * dx
+            if (sv > sMax) { sMax = sv; tAtMax = t }; if (sv < sMin) { sMin = sv; tAtMin = t }
+        }
+        if (sMax < 0.06f * bl || -sMin < 0.06f * bl || sMax > 0.5f * bl || -sMin > 0.5f * bl) return null
+        if (min(sMax, -sMin) < 0.35f * max(sMax, -sMin)) return null
+        // Both barbs lean back from the tip (a "T" or a "Y" is not an arrow).
+        if (tipT - tAtMax < 0.4f * sMax || tipT - tAtMin < 0.4f * -sMin) return null
+        val tipX = hx + dx * tipT; val tipY = hy + dy * tipT
+        val head = (hypot(tipT - tAtMax, sMax) + hypot(tipT - tAtMin, sMin)) / 2
+        val total = bl + tipT
+        val l = snapLine(LineShape(tx, ty, tipX, tipY))
+        l.head = head.coerceIn(0.1f * total, 0.4f * total)
+        return l
     }
 
     /**
@@ -356,7 +453,13 @@ object ShapeRecognizer {
             umin = min(umin, uu); umax = max(umax, uu); vmin = min(vmin, vv); vmax = max(vmax, vv)
         }
         val rx = (umax - umin) / 2; val ry = (vmax - vmin) / 2
-        if (min(rx, ry) < 0.12f * max(rx, ry)) return null          // a flat loop: not a shape
+        // Corners: tolerance from the perimeter, but never more than a third of the short side, so a long thin
+        // rectangle (a 10:1 box around a word) keeps its short sides instead of turning into an ellipse.
+        val poly = refineCorners(p, closedPolygon(p, max(min(0.035f * len, 0.6f * min(rx, ry)), 4 * u)))
+        val k = poly.size / 2
+        val polyErr = if (k >= 3) meanDistToPoly(p, poly, true) / diag else Float.MAX_VALUE
+        val polyOk = k in 3..12 && polyErr < 0.03f && segmentsStraight(p, poly, true, 0.09f, u)
+        if (min(rx, ry) < 0.12f * max(rx, ry)) return if (polyOk && k == 4) polygon(poly) else null   // a flat loop: only a thin box
         val cu = (umax + umin) / 2; val cv = (vmax + vmin) / 2
         var ellErr = 0f
         for (k in 0 until n) {
@@ -365,11 +468,6 @@ object ShapeRecognizer {
             ellErr += abs(sqrt(uu * uu / (rx * rx) + vv * vv / (ry * ry)) - 1f)
         }
         ellErr = ellErr / n * sqrt(rx * ry) / diag
-
-        val poly = closedPolygon(p, max(0.035f * len, 4 * u))
-        val k = poly.size / 2
-        val polyErr = if (k >= 3) meanDistToPoly(p, poly, true) / diag else Float.MAX_VALUE
-        val polyOk = k in 3..12 && polyErr < 0.03f && segmentsStraight(p, poly, true, 0.09f, u)
 
         return when {
             polyOk && polyErr <= ellErr -> polygon(poly)
@@ -401,7 +499,9 @@ object ShapeRecognizer {
                 return PolyShape(v, true, "משולש")
             }
             4 -> {
-                if (angles.all { abs(it - 90f) < 14f }) return rectangle(v)
+                // A parallelogram's corners alternate a, 180-a: a consistent lean means it is not a sloppy rectangle.
+                val skew = abs(angles[0] - angles[1] + angles[2] - angles[3]) / 4
+                if (skew < 9f && angles.all { abs(it - 90f) < 14f }) return rectangle(v)
                 quad(v, sides)?.let { return it }
                 return PolyShape(v, true, "מרובע")
             }
@@ -428,7 +528,11 @@ object ShapeRecognizer {
 
     private fun rectangle(v: FloatArray): Shape {
         var sx = 0f; var sy = 0f
-        for (i in 0 until 4) { val j = (i + 1) % 4; val a = atan2(v[2 * j + 1] - v[2 * i + 1], v[2 * j] - v[2 * i]); sx += cos(4 * a); sy += sin(4 * a) }
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4; val ex = v[2 * j] - v[2 * i]; val ey = v[2 * j + 1] - v[2 * i + 1]
+            val a = atan2(ey, ex); val l = hypot(ex, ey)          // long sides set the angle; short ones are shakier
+            sx += l * cos(4 * a); sy += l * sin(4 * a)
+        }
         var th = atan2(sy, sx) / 4
         th = snapAngle(th, HALF_PI, deg(8f))
         val ct = cos(th); val st = sin(th)
@@ -584,6 +688,55 @@ object ShapeRecognizer {
         return mergeStraight(v, true, 155f)
     }
 
+    /**
+     * Moves each corner to where the lines fitted through its two edges meet. The Douglas–Peucker corner is just
+     * one drawn point, often a jittery one a little before the real corner.
+     */
+    private fun refineCorners(p: FloatArray, v: FloatArray): FloatArray {
+        val n = v.size / 2
+        if (n < 3) return v
+        // Each drawn point belongs to its nearest edge (the far side of a thin box is close too).
+        val owner = IntArray(p.size / 2) { k ->
+            var best = 0; var bd = Float.MAX_VALUE
+            for (e in 0 until n) { val j = (e + 1) % n; val dd = distToSeg(p[2 * k], p[2 * k + 1], v[2 * e], v[2 * e + 1], v[2 * j], v[2 * j + 1]); if (dd < bd) { bd = dd; best = e } }
+            best
+        }
+        // line per edge: point (cx, cy) and unit direction (dx, dy)
+        val lines = Array(n) { e ->
+            val j = (e + 1) % n
+            val ax = v[2 * e]; val ay = v[2 * e + 1]; val bx = v[2 * j]; val by = v[2 * j + 1]
+            val l2 = (bx - ax) * (bx - ax) + (by - ay) * (by - ay)
+            var sx = 0f; var sy = 0f; var c = 0
+            val xs = ArrayList<Float>(); val ys = ArrayList<Float>()
+            if (l2 > 1e-3f) for (k in 0 until p.size / 2) {
+                if (owner[k] != e) continue
+                val x = p[2 * k]; val y = p[2 * k + 1]
+                val t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / l2
+                if (t < 0.15f || t > 0.85f) continue
+                xs += x; ys += y; sx += x; sy += y; c++
+            }
+            if (c < 3) floatArrayOf(ax, ay, bx - ax, by - ay)
+            else {
+                val mx = sx / c; val my = sy / c
+                var sxx = 0f; var syy = 0f; var sxy = 0f
+                for (i in 0 until c) { val dx = xs[i] - mx; val dy = ys[i] - my; sxx += dx * dx; syy += dy * dy; sxy += dx * dy }
+                val th = 0.5f * atan2(2 * sxy, sxx - syy)
+                floatArrayOf(mx, my, cos(th), sin(th))
+            }
+        }
+        val out = v.copyOf()
+        for (i in 0 until n) {
+            val pe = (i + n - 1) % n
+            val a = lines[pe]; val b = lines[i]
+            val hit = intersect(a[0], a[1], a[0] + a[2], a[1] + a[3], b[0], b[1], b[0] + b[2], b[1] + b[3]) ?: continue
+            val lp = hypot(v[2 * i] - v[2 * pe], v[2 * i + 1] - v[2 * pe + 1])
+            val nx = (i + 1) % n
+            val ln = hypot(v[2 * nx] - v[2 * i], v[2 * nx + 1] - v[2 * i + 1])
+            if (hypot(hit[0] - v[2 * i], hit[1] - v[2 * i + 1]) < 0.3f * min(lp, ln)) { out[2 * i] = hit[0]; out[2 * i + 1] = hit[1] }
+        }
+        return out
+    }
+
     private fun interiorAngle(v: FloatArray, i: Int, n: Int): Float {
         val a = (i + n - 1) % n; val b = (i + 1) % n
         val ax = v[2 * a] - v[2 * i]; val ay = v[2 * a + 1] - v[2 * i + 1]
@@ -616,13 +769,19 @@ object ShapeRecognizer {
             val n = v.size / 2
             val lens = FloatArray(n) { i -> val j = (i + 1) % n; hypot(v[2 * j] - v[2 * i], v[2 * j + 1] - v[2 * i + 1]) }
             val mean = lens.average().toFloat()
-            val e = lens.indices.minByOrNull { lens[it] } ?: return v
-            if (lens[e] > 0.25f * mean) return v
-            val a = e; val b = (e + 1) % n; val pa = (a + n - 1) % n; val nb = (b + 1) % n
-            val hit = intersect(v[2 * pa], v[2 * pa + 1], v[2 * a], v[2 * a + 1], v[2 * nb], v[2 * nb + 1], v[2 * b], v[2 * b + 1])
-            val mx = (v[2 * a] + v[2 * b]) / 2; val my = (v[2 * a + 1] + v[2 * b + 1]) / 2
-            val px = if (hit != null && hypot(hit[0] - mx, hit[1] - my) < mean) hit[0] else mx
-            val py = if (hit != null && hypot(hit[0] - mx, hit[1] - my) < mean) hit[1] else my
+            // Shortest edge whose neighbours meet close by: a cut-off corner. The short side of a thin box has
+            // (nearly) parallel neighbours that never meet near it, so it stays.
+            var e = -1; var hit: FloatArray? = null
+            for (c in lens.indices.sortedBy { lens[it] }) {
+                if (lens[c] > 0.25f * mean) break
+                val a = c; val b = (c + 1) % n; val pa = (a + n - 1) % n; val nb = (b + 1) % n
+                val h = intersect(v[2 * pa], v[2 * pa + 1], v[2 * a], v[2 * a + 1], v[2 * nb], v[2 * nb + 1], v[2 * b], v[2 * b + 1]) ?: continue
+                val mx = (v[2 * a] + v[2 * b]) / 2; val my = (v[2 * a + 1] + v[2 * b + 1]) / 2
+                if (hypot(h[0] - mx, h[1] - my) < 2.5f * lens[c] + 1f) { e = c; hit = h; break }
+            }
+            if (e < 0 || hit == null) return v
+            val a = e; val b = (e + 1) % n
+            val px = hit[0]; val py = hit[1]
             val out = ArrayList<Float>()
             for (i in 0 until n) {
                 if (i == b) continue

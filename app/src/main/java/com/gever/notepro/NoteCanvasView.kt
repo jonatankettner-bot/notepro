@@ -54,6 +54,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         private const val DESK = 0xFFE6E9EE.toInt()
         /** How long the pen must rest before a stroke snaps to a shape. */
         private const val HOLD_MS = 420L
+        /** A pen resting this long on a handle / selected item grabs it; moving sooner just writes. */
+        private const val GRAB_MS = 300L
         private const val NO_DRAG = -1
         private const val BODY = -2
         private const val ROTATE = -3
@@ -271,6 +273,25 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) pickSwallow = false
             return true
         }
+        // The pen (not a finger) on a handle or a selected item (owner's rule, lessons 2026-12): the button or the
+        // eraser always erases; an ink tool writes, and grabs the handle only if the pen rests there GRAB_MS.
+        if (action == MotionEvent.ACTION_DOWN && penPointer == -1 && !gesturing && dragStroke == null && iDrag == IDrag.NONE) {
+            val type = e.getToolType(0)
+            if (type != MotionEvent.TOOL_TYPE_FINGER && isPen(type)) {
+                val button = type == MotionEvent.TOOL_TYPE_ERASER || (e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+                if (button || tool == Tool.ERASER) { exitEdit(); deselectItem() }
+                else if (isInkTool()) {
+                    val eh = if (editShape != null) hitTest(e.x, e.y) else NO_DRAG
+                    val ih = if (eh == NO_DRAG && selItem != null) itemHit(e.x, e.y) else IDrag.NONE
+                    if (eh != NO_DRAG || ih != IDrag.NONE) {
+                        startPen(e, 0, type)
+                        grabEdit = eh; grabItem = ih; grabX = e.x; grabY = e.y; grabPending = true
+                        removeCallbacks(grabCheck); postDelayed(grabCheck, GRAB_MS)
+                        return true
+                    }
+                }
+            }
+        }
         // A shape showing handles: touches on a handle / its outline edit it; anything else hides them.
         // Pictures, stickers and notes: drag the selected one; the selection tool picks them up.
         if (penPointer == -1 && !gesturing && handleItemTouch(e)) return true
@@ -312,6 +333,30 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     var tapGestures = true
     private var tapStart = 0L; private var tapMaxPointers = 0; private var tapMoved = false
     private var tapX = 0f; private var tapY = 0f
+
+    // ---- pending grab: pen down on a handle / selected item ----
+    private var grabPending = false
+    private var grabEdit = NO_DRAG
+    private var grabItem = IDrag.NONE
+    private var grabX = 0f; private var grabY = 0f
+    private val grabCheck = Runnable { grabNow() }
+
+    private fun cancelGrab() { grabPending = false; removeCallbacks(grabCheck) }
+
+    /** The pen rested on the handle: drop the stroke just started and drag the handle / item instead. */
+    private fun grabNow() {
+        if (!grabPending) return
+        grabPending = false
+        if (penPointer == -1 || live != null || erasing || lassoActive) return
+        removeCallbacks(holdCheck)
+        currentId?.let { ink.cancelStroke(it) }; currentId = null
+        livePts.clear(); livePress.clear()
+        val p = penPointer; penPointer = -1
+        if (grabEdit != NO_DRAG) { editPointer = p; editBegin(grabEdit, grabX, grabY) }
+        else beginItemDrag(grabItem, p, grabX, grabY)
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        layer.invalidate()
+    }
 
     private fun startPen(e: MotionEvent, idx: Int, type: Int) {
         penPointer = e.getPointerId(idx)
@@ -363,6 +408,9 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                     liveMove(e.getX(idx), e.getY(idx))          // snapped: the pen now shapes the shape
                 } else {
                     val id = currentId ?: return
+                    if (grabPending && kotlin.math.hypot(e.getX(idx) - grabX, e.getY(idx) - grabY) > 6 * d) {
+                        cancelGrab(); exitEdit(); deselectItem()      // the pen moved on: it is writing, hide the handles
+                    }
                     for (h in 0 until e.historySize) addLive(e.getHistoricalX(idx, h), e.getHistoricalY(idx, h), e.getHistoricalPressure(idx, h))
                     addLive(e.getX(idx), e.getY(idx), e.getPressure(idx))
                     // Restart the "pen is resting" timer whenever the pen really moves.
@@ -382,6 +430,9 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
 
     private fun endPen(e: MotionEvent, canceled: Boolean) {
         removeCallbacks(holdCheck)
+        // A short tap on a handle neither grabs nor leaves a dot; the handles stay.
+        val cancel = canceled || grabPending
+        cancelGrab()
         if (live != null) {
             if (canceled) cancelLive() else commitLive()
             currentId = null; penPointer = -1
@@ -392,7 +443,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             erasedNow.clear(); addedNow.clear(); erasing = false
             onEraseEnded?.invoke(eraseFromTool)
         } else currentId?.let { id ->
-            if (canceled) ink.cancelStroke(id, e) else { predictor.record(e); ink.finishStroke(e, penPointer, id) }
+            if (cancel) ink.cancelStroke(id, e) else { predictor.record(e); ink.finishStroke(e, penPointer, id) }
         }
         currentId = null; penPointer = -1
     }
@@ -1189,17 +1240,17 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         // On the selected item: drag a corner, the rotate handle or the item itself (pen or finger).
         if (selItem != null) {
             val h = itemHit(e.x, e.y)
-            if (h != IDrag.NONE) { beginItemDrag(h, e); return true }
+            if (h != IDrag.NONE) { beginItemDrag(h, e.getPointerId(0), e.x, e.y); return true }
             deselectItem()
         }
         // With the selection tool the lasso itself catches items (lassoPick), so a lasso can start on a picture.
         return false
     }
 
-    private fun beginItemDrag(h: IDrag, e: MotionEvent) {
+    private fun beginItemDrag(h: IDrag, pointerId: Int, sx: Float, sy: Float) {
         val it = selItem ?: return
-        iDrag = h; iPointer = e.getPointerId(0); iBefore = snapshotItems(); iStart = it.copy(); iChanged = false
-        val w = toWorld(e.x, e.y); iStartX = w[0]; iStartY = w[1]
+        iDrag = h; iPointer = pointerId; iBefore = snapshotItems(); iStart = it.copy(); iChanged = false
+        val w = toWorld(sx, sy); iStartX = w[0]; iStartY = w[1]
         notifyItem(); layer.invalidate()
     }
 

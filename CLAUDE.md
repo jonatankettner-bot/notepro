@@ -109,6 +109,15 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   edges / centres and the page centre, level / upright / 45° / parallel lines (pink dashed guides).
   Shapes are saved in notes/<id>/shapes.json keyed by stroke index. Shape strokes use
   `Families.exact()` (no input smoothing — it bent the start of perfect circles).
+  One-stroke arrows (lessons 2026-12): `ShapeRecognizer.arrow` finds shaft-first and head-first arrows and
+  makes a `LineShape` with `head` > 0 (open V head, 28° each side; JSON "line" with a 5th number). The shapes
+  tool has a ready "חץ". Thin boxes up to ~12:1 stay rectangles (`refineCorners`, `mergeShortEdges` keeps a
+  short side whose neighbours are parallel), a consistent lean = parallelogram, a zigzag never becomes a line.
+  Unit tests: `app/src/test/.../ShapeRecognizerTest.kt` (`./gradlew testDebugUnitTest`) — run them after any
+  recognizer change.
+  Handles and the pen (owner's rule, lessons 2026-12, NoteCanvasView "pending grab"): with an ink tool the pen
+  on a handle / selected item starts writing; it grabs only after resting `GRAB_MS` (300 ms), a tap leaves no
+  dot. A finger grabs at once. The S Pen button (and the eraser tool) always erases, even on a handle.
 - `Items.kt` — page items under the ink: pictures (gallery / camera, copied into notes/<id>/media/,
   ≤2048 px, EXIF-upright), stickers (emoji in 4 topics, drawn as bitmaps) and sticky notes (coloured card
   with text). Saved in notes/<id>/items.json. On the canvas (NoteCanvasView "page items"): a finger tap

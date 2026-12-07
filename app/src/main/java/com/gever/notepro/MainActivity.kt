@@ -829,6 +829,7 @@ class MainActivity : Activity() {
     private fun shapesPopover(anchor: View) {
         val list: List<Pair<String, (Float, Float) -> Shape>> = listOf(
             "קו" to { x, y -> LineShape(x - 160, y, x + 160, y) },
+            "חץ" to { x, y -> LineShape(x + 160, y, x - 160, y, 70f) },
             "ריבוע" to { x, y -> RectShape(x, y, 220f, 220f, 0f) },
             "מלבן" to { x, y -> RectShape(x, y, 320f, 200f, 0f) },
             "עיגול" to { x, y -> EllipseShape(x, y, 120f, 120f, 0f) },

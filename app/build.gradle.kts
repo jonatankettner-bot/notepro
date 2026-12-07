@@ -11,6 +11,7 @@ val keystorePath: String? = System.getenv("KEYSTORE_PATH")
 android {
     namespace = "com.gever.notepro"
     compileSdk = 36
+    testOptions { unitTests.isReturnDefaultValues = true }
 
     defaultConfig {
         applicationId = "com.gever.notepro"
@@ -57,4 +58,5 @@ dependencies {
     implementation("androidx.ink:ink-strokes:$ink")
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.input:input-motionprediction:1.0.0")
+    testImplementation("junit:junit:4.13.2")
 }
