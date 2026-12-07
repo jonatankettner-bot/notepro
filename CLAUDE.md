@@ -128,7 +128,8 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   so the whole line stays ONE ink stroke) and a middle handle (bends a straight line into a curve; slides the
   elbow).
   The middle handle is free (owner, 2026-12-08; `midU` / `midV` = along / sideways fractions of the length):
-  CURVED = two quadratic pieces through it, parallel to start->end there (Notability's curve); ELBOW = its middle
+  CURVED = a natural cubic spline through start, handle, end (tangent at the handle = (end-start)/2), which matches
+  Notability's lopsided arc; ELBOW = its middle
   part goes through it, dragged past the ends it becomes a U. Old "bend" / "f" JSON still loads. Shapes popover → "קו / חץ" panel (prefs `line.kind`, `line.se`, `line.ee`); "צייר קו בעט" sets
   `NoteCanvasView.lineTool`: each pen drag draws one line until another tool is picked. Changing the style
   while a line shows its handles restyles it (`restyleEditedLine`). Every shape has an `id` (JSON "id").

@@ -190,18 +190,22 @@ class LineShape(
     /** The line itself as a polyline (no end marks). */
     fun path(): FloatArray = when (kind) {
         LineKind.CURVED -> {
-            // Two quadratic pieces meeting at the middle point, where the curve runs parallel to start->end.
-            val l = len(); val dx = (x2 - x1) / l; val dy = (y2 - y1) / l
+            // A natural spline through start, middle handle and end (two cubic pieces): at the handle it runs parallel
+            // to start->end; the ends bend freely, so a handle near one end gives Notability's lopsided arc.
             val m = midPoint()
-            val a1 = max(((m[0] - x1) * dx + (m[1] - y1) * dy), 0.08f * l)
-            val a2 = max(((x2 - m[0]) * dx + (y2 - m[1]) * dy), 0.08f * l)
-            val q1x = m[0] - dx * 0.5f * a1; val q1y = m[1] - dy * 0.5f * a1
-            val q2x = m[0] + dx * 0.5f * a2; val q2y = m[1] + dy * 0.5f * a2
+            val tx = (x2 - x1) / 2; val ty = (y2 - y1) / 2
+            val t1x = (3 * (m[0] - x1) - tx) / 2; val t1y = (3 * (m[1] - y1) - ty) / 2
+            val t2x = (3 * (x2 - m[0]) - tx) / 2; val t2y = (3 * (y2 - m[1]) - ty) / 2
             val n = 24; val out = FloatArray(2 * (2 * n + 1))
-            for (i in 0..n) { val t = i / n.toFloat(); val a = (1 - t) * (1 - t); val b = 2 * (1 - t) * t; val c = t * t
-                out[2 * i] = a * x1 + b * q1x + c * m[0]; out[2 * i + 1] = a * y1 + b * q1y + c * m[1] }
-            for (i in 1..n) { val t = i / n.toFloat(); val a = (1 - t) * (1 - t); val b = 2 * (1 - t) * t; val c = t * t
-                out[2 * (n + i)] = a * m[0] + b * q2x + c * x2; out[2 * (n + i) + 1] = a * m[1] + b * q2y + c * y2 }
+            fun cubic(k: Int, ax: Float, ay: Float, bx: Float, by: Float, cx: Float, cy: Float, dx: Float, dy: Float, first: Boolean) {
+                for (i in (if (first) 0 else 1)..n) {
+                    val t = i / n.toFloat(); val u = 1 - t
+                    val a = u * u * u; val b = 3 * u * u * t; val c = 3 * u * t * t; val d = t * t * t
+                    out[2 * (k + i)] = a * ax + b * bx + c * cx + d * dx; out[2 * (k + i) + 1] = a * ay + b * by + c * cy + d * dy
+                }
+            }
+            cubic(0, x1, y1, x1 + t1x / 3, y1 + t1y / 3, m[0] - tx / 3, m[1] - ty / 3, m[0], m[1], true)
+            cubic(n, m[0], m[1], m[0] + tx / 3, m[1] + ty / 3, x2 - t2x / 3, y2 - t2y / 3, x2, y2, false)
             out
         }
         LineKind.ELBOW -> {

@@ -1295,7 +1295,7 @@ class MainActivity : Activity() {
                 row.addView(TextView(this).apply { text = title; textSize = 12f; setTextColor(SUB); minWidth = dp(44) })
                 for (e in 0..4) {
                     // Preview: a short line with that mark at its left end (RTL: the start side).
-                    val sample = if (atStart) LineShape(0f, 0f, 120f, 0f, 34f, startEnd = e) else LineShape(120f, 0f, 0f, 0f, 34f, endEnd = e)
+                    val sample = if (atStart) LineShape(0f, 0f, 120f, 0f, 34f, startEnd = e, endEnd = LineEnd.NONE) else LineShape(120f, 0f, 0f, 0f, 34f, endEnd = e)
                     row.addView(FrameLayout(this).apply {
                         background = rounded(if (e == cur) ACCENT_SOFT else Color.TRANSPARENT, 10f).apply { setStroke(dp(1), if (e == cur) ACCENT else LINE) }
                         addView(ShapeIcon(sample), FrameLayout.LayoutParams(-1, -1))
