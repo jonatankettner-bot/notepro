@@ -159,20 +159,28 @@ class ShapeRecognizerTest {
         assertEquals(LineEnd.ARROW, a.endEnd)
         val c = a.copy() as LineShape
         assertEquals(50f, c.head, 0f); assertEquals(a.id, c.id)
-        // middle handle bends a straight line into a curve that passes through it, and back
-        a.moveHandle(2, 250f, 40f)
+        // the middle handle is free: the curve passes through it anywhere (also off-centre), and back to straight
+        a.moveHandle(2, 180f, 40f)
         assertEquals(LineKind.CURVED, a.kind)
-        val m = a.mid(); assertEquals(250f, m[0], 0.5f); assertEquals(40f, m[1], 0.5f)
+        val m = a.mid(); assertEquals(180f, m[0], 0.5f); assertEquals(40f, m[1], 0.5f)
         val p = a.path(); val half = p.size / 2 / 2
-        assertTrue(hypot(p[2 * half] - 250f, p[2 * half + 1] - 40f) < 3f)
+        assertEquals(180f, p[2 * half], 0.5f); assertEquals(40f, p[2 * half + 1], 0.5f)
+        // parallel to start->end at the handle (Notability's curve)
+        assertEquals(p[2 * half + 1], p[2 * half + 3], 0.5f)
         a.moveHandle(2, 250f, 101f)
         assertEquals(LineKind.STRAIGHT, a.kind)
-        // elbow: 4 corners in, the middle part slides with the middle handle
+        // elbow: the middle part follows the handle; dragged past the ends it makes a U
         val e = LineShape(100f, 100f, 400f, 300f, kind = LineKind.ELBOW)
-        e.moveHandle(2, 160f, 0f)
-        assertEquals(0.2f, e.elbowF, 0.01f)
+        e.moveHandle(2, 160f, 200f)
         val ep = e.path()
         assertEquals(100f, ep[0], 0f); assertEquals(300f, ep[ep.size - 1], 0f)
+        val mids = (0 until ep.size / 2).filter { ep[2 * it + 1] in 113f..287f }.map { ep[2 * it] }
+        assertTrue(mids.isNotEmpty() && mids.all { kotlin.math.abs(it - 160f) < 0.5f })
+        val u = LineShape(100f, 300f, 400f, 300f, kind = LineKind.ELBOW)
+        u.moveHandle(2, 250f, 150f)
+        val up = u.path()
+        val tops = (0 until up.size / 2).filter { up[2 * it] in 115f..385f }.map { up[2 * it + 1] }
+        assertTrue(tops.all { kotlin.math.abs(it - 150f) < 0.5f })      // the middle part went up: a U
         // every end mark keeps the outline one continuous path that still starts / ends at the line ends
         for (end in 0..4) {
             val l = LineShape(100f, 100f, 400f, 100f, startEnd = end, endEnd = end)

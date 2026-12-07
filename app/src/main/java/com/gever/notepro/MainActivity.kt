@@ -207,8 +207,8 @@ class MainActivity : Activity() {
             else {
                 itemMenu.removeAllViews()
                 if (item.type == ItemType.NOTE) {
-                    itemMenu.addView(selBtn("עריכה") { editNote(item) })
-                    itemMenu.addView(selBtn("צבע") { noteColors(it) })
+                    if (item.text.isNotEmpty()) itemMenu.addView(selBtn("עריכה") { editNote(item) })   // old notes with typed text
+                    itemMenu.addView(selBtn("צבע ותבנית") { notePanel(it, item) })
                 }
                 if (item.type == ItemType.TEXT) itemMenu.addView(selBtn("עריכה") { editText(item, isNew = false) })
                 if (item.type == ItemType.MATH) itemMenu.addView(selBtn("עריכה") { mathDialog(item) })
@@ -249,6 +249,7 @@ class MainActivity : Activity() {
 
         canvas.onHistoryChanged = { refreshHistory(); scheduleAutosave() }
         canvas.connectorStyle = { connectorStyle() }
+        StickerArt.assets = assets
         pageChip.text = "עמוד 1 מתוך ${canvas.pages}"
         // Posted: this can fire during a layout pass, where a text change would not re-measure the chip.
         canvas.onPageChanged = { cur, total ->
@@ -477,7 +478,7 @@ class MainActivity : Activity() {
             when (b) {
                 Btn.INSERT -> insertMenu(v)
                 Btn.SHAPES -> shapesPopover(v)
-                Btn.STICKY -> addStickyNote()
+                Btn.STICKY -> notePanel(v, null)
                 Btn.TEXT -> addTextBox()
                 else -> Toast.makeText(this, "${b.label}: הכלי הזה עוד לא מוכן, הוא יגיע באחד השלבים הבאים", Toast.LENGTH_SHORT).show()
             }
@@ -855,7 +856,7 @@ class MainActivity : Activity() {
             MenuItem("תמונה מהגלריה") { pickImage() },
             MenuItem("צילום תמונה") { takePhoto() },
             MenuItem("מדבקה…") { stickerPicker(anchor) },
-            MenuItem("פתק דביק") { addStickyNote() },
+            MenuItem("פתק דביק…") { notePanel(anchor, null) },
             MenuItem("תיבת טקסט") { addTextBox() },
             MenuItem("נוסחה / כימיה (LaTeX)…") { mathDialog(null) },
             MenuItem("PDF / מצגת הרצאה…", separatorBefore = true) { pickPdf() },
@@ -992,7 +993,7 @@ class MainActivity : Activity() {
                     setImageBitmap(android.graphics.BitmapFactory.decodeFile(java.io.File(MyStickers.dir(this@MainActivity), key.removePrefix("file:")).path))
                     scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; setPadding(dp(6), dp(6), dp(6), dp(6))
                 }
-                key.startsWith("label:") || key.startsWith("num:") -> android.widget.ImageView(this).apply {
+                key.startsWith("label:") || key.startsWith("num:") || key.startsWith("asset:") || key.startsWith("art:") -> android.widget.ImageView(this).apply {
                     setImageBitmap(StickerArt.bitmap(key)); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; setPadding(dp(4), dp(10), dp(4), dp(10))
                 }
                 else -> TextView(this).apply { text = key; textSize = 28f; gravity = Gravity.CENTER }
@@ -1035,6 +1036,8 @@ class MainActivity : Activity() {
         col.addView(chipScroll, LinearLayout.LayoutParams(dp(72 * 5), -2).apply { topMargin = dp(8); bottomMargin = dp(6) })
         col.addView(gridScroll, LinearLayout.LayoutParams(dp(72 * 5), dp(300)))
         col.addView(bar, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+        col.addView(TextView(this).apply { text = "מדבקות 3D: Fluent Emoji של Microsoft (רישיון MIT)"; textSize = 10f; setTextColor(SUB) },
+            LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
         showPopover(anchor, col)
     }
 
@@ -1152,14 +1155,60 @@ class MainActivity : Activity() {
             .setNegativeButton("ביטול", null).show()
     }
 
-    private fun addStickyNote() {
-        val c = canvas.freeSpot(260f, 230f)
-        val note = PageItem(java.util.UUID.randomUUID().toString(), ItemType.NOTE, c[0], c[1], 260f, 230f, color = NOTE_COLORS[0])
-        canvas.addItem(note)
-        editNote(note)
+    /**
+     * Sticky notes (owner, 2026-12-08, like Notability): a panel with 6 colours and 13 papers (blank, lined, grid,
+     * dots; dense to sparse). A tap places a note on a free spot (no text box: you write on it with the pen) and the
+     * panel stays open. With [target] it recolours / re-papers that note instead.
+     */
+    private fun notePanel(anchor: View, target: PageItem?) {
+        var color = target?.color ?: prefs.int("note.color", NOTE_COLORS[0])
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(TextView(this).apply {
+            text = if (target == null) "פתקים דביקים" else "צבע ותבנית"; textSize = 17f; setTextColor(INK)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        })
+        val colors = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val grid = GridLayout(this).apply { columnCount = 4 }
+        lateinit var build: () -> Unit
+        fun place(tpl: Int) {
+            if (target != null) { canvas.changeSelectedItem { it.color = color; it.style = tpl }; build(); return }
+            prefs.putInt("note.color", color); prefs.putInt("note.tpl", tpl)
+            val sz = 300f
+            val c = canvas.freeSpot(sz, sz)
+            canvas.addItem(PageItem(java.util.UUID.randomUUID().toString(), ItemType.NOTE, c[0], c[1], sz, sz, color = color).also { it.style = tpl })
+            canvas.deselectItem()          // ready to write on, like a fresh page
+        }
+        build = {
+            colors.removeAllViews()
+            for (c in NOTE_COLORS) colors.addView(SwatchView(this, c, c == color, chevron = false, radiusDp = 13f).apply {
+                setOnClickListener { color = c; if (target != null) canvas.changeSelectedItem { it.color = c }; build() }
+            }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            grid.removeAllViews()
+            val cur = target?.style ?: -1
+            for (t in 0..12) grid.addView(object : View(this) {
+                val fill = Paint(Paint.ANTI_ALIAS_FLAG); val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0x33000000; strokeWidth = 1f * d }
+                val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; this.color = ACCENT; strokeWidth = 2.5f * d }
+                override fun onDraw(cv: Canvas) {
+                    val r = android.graphics.RectF(3 * d, 3 * d, width - 3 * d, height - 3 * d)
+                    fill.color = color; cv.drawRoundRect(r, 4 * d, 4 * d, fill)
+                    cv.save(); cv.clipRect(r); NoteTemplate.draw(cv, r, if (t == 0) 0 else t, line); cv.restore()
+                    if (t == cur) cv.drawRoundRect(r, 4 * d, 4 * d, ring)
+                }
+            }.apply {
+                contentDescription = when (NoteTemplate.kind(t)) { 1 -> "שורות"; 2 -> "משבצות"; 3 -> "נקודות"; else -> "ריק" }
+                setOnClickListener { place(t) }
+                layoutParams = GridLayout.LayoutParams().apply {
+                    width = if (t == 0) dp(76 * 4) else dp(76); height = dp(if (t == 0) 56 else 72)
+                    if (t == 0) columnSpec = GridLayout.spec(0, 4)
+                }
+            })
+        }
+        build()
+        col.addView(colors, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
+        col.addView(grid, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
+        showPopover(anchor, col)
     }
 
-    /** Text of a sticky note. */
     private fun editNote(item: PageItem) {
         val input = android.widget.EditText(this).apply {
             setText(item.text); setSelection(text.length); textDirection = View.TEXT_DIRECTION_FIRST_STRONG_RTL
@@ -1171,15 +1220,6 @@ class MainActivity : Activity() {
             .setNegativeButton("ביטול", null).show()
     }
 
-    private fun noteColors(anchor: View) {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        var pw: PopupWindow? = null
-        val cur = canvas.selItem?.color
-        for (c in NOTE_COLORS) row.addView(SwatchView(this, c, c == cur, chevron = false, radiusDp = 13f).apply {
-            setOnClickListener { pw?.dismiss(); canvas.changeSelectedItem { it.color = c } }
-        }, LinearLayout.LayoutParams(dp(44), dp(44)))
-        pw = showPopover(anchor, row)
-    }
 
     /** The shapes tool: a grid of ready perfect shapes; a tap places one with the pen's colour and width. */
     private fun shapesPopover(anchor: View) {

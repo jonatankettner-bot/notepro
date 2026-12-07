@@ -322,8 +322,17 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 val button = type == MotionEvent.TOOL_TYPE_ERASER || (e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
                 if (button || tool == Tool.ERASER) { exitEdit(); deselectItem() }
                 else if (isInkTool()) {
+                    // Right on a handle dot (owner, 2026-12-08, like Notability): the pen grabs it at once.
+                    val near = if (editShape != null) hitTest(e.x, e.y, 18 * d) else NO_DRAG
+                    if (near <= ADD_0) { addConnected(ADD_0 - near); pickSwallow = true; return true }   // a button: no delay
+                    val nearItem = if (near == NO_DRAG && selItem != null) itemHit(e.x, e.y, 18 * d) else IDrag.NONE
+                    if ((near != NO_DRAG && near != BODY) || nearItem == IDrag.CORNER || nearItem == IDrag.ROTATE) {
+                        if (near != NO_DRAG && near != BODY) { editPointer = e.getPointerId(0); editBegin(near, e.x, e.y) }
+                        else beginItemDrag(nearItem, e.getPointerId(0), e.x, e.y)
+                        return true
+                    }
+                    // Near a handle, on the outline or inside a selected item: write, unless the pen rests (GRAB_MS).
                     val eh = if (editShape != null) hitTest(e.x, e.y) else NO_DRAG
-                    if (eh <= ADD_0) { addConnected(ADD_0 - eh); pickSwallow = true; return true }   // a button: no delay
                     val ih = if (eh == NO_DRAG && selItem != null) itemHit(e.x, e.y) else IDrag.NONE
                     if (eh != NO_DRAG || ih != IDrag.NONE) {
                         startPen(e, 0, type)
@@ -1059,17 +1068,17 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         return floatArrayOf(r.centerX(), r.bottom + 36 * d)
     }
 
-    private fun hitTest(sx: Float, sy: Float): Int {
+    private fun hitTest(sx: Float, sy: Float, handleR: Float = 26 * d): Int {
         val sh = editShape ?: return NO_DRAG
         val hs = screen(sh.handles())
-        var best = NO_DRAG; var bd = 26 * d
+        var best = NO_DRAG; var bd = handleR
         for (k in 0 until hs.size / 2) { val dd = kotlin.math.hypot(hs[2 * k] - sx, hs[2 * k + 1] - sy); if (dd < bd) { bd = dd; best = k } }
         if (best != NO_DRAG) return best
         if (sh.closed && live == null) {
             val a = addArrows(sh)
             for (k in 0 until 4) if (kotlin.math.hypot(a[2 * k] - sx, a[2 * k + 1] - sy) < 20 * d) return ADD_0 - k
         }
-        if (sh.rotatable) { val r = rotHandle(sh); if (kotlin.math.hypot(r[0] - sx, r[1] - sy) < 26 * d) return ROTATE }
+        if (sh.rotatable) { val r = rotHandle(sh); if (kotlin.math.hypot(r[0] - sx, r[1] - sy) < handleR) return ROTATE }
         val o = screen(sh.outline(6f))
         var i = 0
         while (i + 3 < o.size) { if (segDist(sx, sy, o[i], o[i + 1], o[i + 2], o[i + 3]) < 18 * d) return BODY; i += 2 }
@@ -1436,14 +1445,79 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
 
     fun deleteSelectedItem() {
         val it = selItem ?: return
-        val before = snapshotItems(); items.remove(it); selItem = null; pushItems(before)
+        val before = snapshotItems()
+        val ink = if (it.type == ItemType.NOTE) inkOnNote(it) else emptyList()   // a sticky note goes with its ink
+        items.remove(it); selItem = null
+        val removed = ink.mapNotNull { st -> strokes.indexOf(st).takeIf { i -> i >= 0 }?.let { i -> st to i } }.sortedBy { p -> p.second }
+        for (r in removed.asReversed()) strokes.removeAt(r.second)
+        push(if (removed.isEmpty()) Act.Items(before, snapshotItems()) else Act.Group(listOf(Act.Items(before, snapshotItems()), Act.Edit(removed, emptyList()))))
+        notifyItem(); layer.invalidate()
     }
 
     fun duplicateSelectedItem() {
         val it = selItem ?: return
         val before = snapshotItems()
-        val c = it.copy(java.util.UUID.randomUUID().toString()).apply { cx += 30f; cy += 30f }
-        items.add(c); selItem = c; pushItems(before)
+        val c = it.copy(java.util.UUID.randomUUID().toString()).apply { cx += 30f; cy += 30f; locked = false }
+        items.add(c); selItem = c
+        // A sticky note is copied with what is written on it.
+        val ink = if (it.type == ItemType.NOTE) inkOnNote(it).map { st -> transformed(st, 0f, 0f, 1f, 30f, 30f) } else emptyList()
+        strokes.addAll(ink)
+        push(if (ink.isEmpty()) Act.Items(before, snapshotItems()) else Act.Group(listOf(Act.Items(before, snapshotItems()), Act.Edit(emptyList(), ink))))
+        notifyItem(); layer.invalidate()
+    }
+
+    // ---- sticky notes carry their ink (owner, 2026-12-08, like Notability) ----
+    /** Strokes written on a sticky note move / resize / rotate / duplicate / delete with it. */
+    private var noteInk: List<Stroke> = emptyList()
+    private var noteInkM: Matrix? = null
+
+    /** Ink lying on the note: the stroke's middle inside the note and the stroke not much bigger than the note. */
+    private fun inkOnNote(n: PageItem): List<Stroke> = strokes.filter { st ->
+        val b = boundsOf(st)
+        n.contains(b.centerX(), b.centerY()) && b.width() <= n.w * 1.15f + 20f && b.height() <= n.h * 1.15f + 20f && shapes[st] == null ||
+            (shapes[st] != null && n.contains(b.centerX(), b.centerY()) && b.width() <= n.w && b.height() <= n.h)
+    }
+
+    /** Page transform that takes the note from [a] to [b] (move, size per axis, turn). */
+    private fun noteMatrix(a: PageItem, b: PageItem): Matrix = Matrix().apply {
+        postTranslate(-a.cx, -a.cy)
+        postRotate(Math.toDegrees(-a.rot.toDouble()).toFloat())
+        postScale(b.w / a.w.coerceAtLeast(1f), b.h / a.h.coerceAtLeast(1f))
+        postRotate(Math.toDegrees(b.rot.toDouble()).toFloat())
+        postTranslate(b.cx, b.cy)
+    }
+
+    /** At the end of a note drag: the note's ink replaced by its moved copy (an undo step), or null. */
+    private fun commitNoteInk(): Act? {
+        val mtx = noteInkM; val list = noteInk
+        noteInk = emptyList(); noteInkM = null
+        if (mtx == null || list.isEmpty()) return null
+        val vals = FloatArray(9); mtx.getValues(vals)
+        val k = kotlin.math.sqrt(kotlin.math.abs(vals[0] * vals[4] - vals[1] * vals[3]))
+        val removed = list.mapNotNull { st -> strokes.indexOf(st).takeIf { it >= 0 }?.let { st to it } }.sortedBy { it.second }
+        for (r in removed.asReversed()) strokes.removeAt(r.second)
+        val pt = FloatArray(2); val p = StrokeInput()
+        val added = removed.map { (st, _) ->
+            val batch = MutableStrokeInputBatch()
+            for (i in 0 until st.inputs.size) {
+                st.inputs.populate(i, p); pt[0] = p.x; pt[1] = p.y; mtx.mapPoints(pt)
+                p.update(pt[0], pt[1], p.elapsedTimeMillis, p.toolType, p.strokeUnitLengthCm, p.pressure, p.tiltRadians, p.orientationRadians)
+                batch.add(p)
+            }
+            val br = st.brush
+            Stroke(Brush.createWithColorIntArgb(br.family, br.colorIntArgb, br.size * k, br.epsilon), batch.toImmutable())
+        }
+        strokes.addAll(added); growPagesFor(added)
+        return Act.Edit(removed, added)
+    }
+
+    /** Draws the note's ink where the note is being dragged to (it is left out of the normal drawing meanwhile). */
+    private fun drawMovingNoteInk(c: Canvas) {
+        val mtx = noteInkM ?: return
+        val full = Matrix(m).apply { preConcat(mtx) }
+        c.save(); c.concat(full)
+        for (st in noteInk) layer.renderer.draw(c, st, full)
+        c.restore()
     }
 
     fun deselectItem() { if (selItem == null) return; endItemDrag(); selItem = null; notifyItem(); layer.invalidate() }
@@ -1469,12 +1543,12 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     }
 
     /** What a touch at (sx, sy) on the selected item does. */
-    private fun itemHit(sx: Float, sy: Float): IDrag {
+    private fun itemHit(sx: Float, sy: Float, handleR: Float = 26 * d): IDrag {
         val it = selItem ?: return IDrag.NONE
         val k = it.corners(); m.mapPoints(k)
-        for (i in 0 until 4) if (kotlin.math.hypot(k[2 * i] - sx, k[2 * i + 1] - sy) < 26 * d) { iCorner = i; return IDrag.CORNER }
+        for (i in 0 until 4) if (kotlin.math.hypot(k[2 * i] - sx, k[2 * i + 1] - sy) < handleR) { iCorner = i; return IDrag.CORNER }
         val r = rotHandleOf(it)
-        if (kotlin.math.hypot(r[0] - sx, r[1] - sy) < 26 * d) return IDrag.ROTATE
+        if (kotlin.math.hypot(r[0] - sx, r[1] - sy) < handleR) return IDrag.ROTATE
         val w = toWorld(sx, sy)
         return if (it.contains(w[0], w[1], 10 * u)) IDrag.MOVE else IDrag.NONE
     }
@@ -1506,6 +1580,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         if (it.locked) { onLockedTouch?.invoke(); return }
         iDrag = h; iPointer = pointerId; iBefore = snapshotItems(); iStart = it.copy(); iChanged = false
         val w = toWorld(sx, sy); iStartX = w[0]; iStartY = w[1]
+        noteInk = if (it.type == ItemType.NOTE) inkOnNote(it) else emptyList()
         notifyItem(); layer.invalidate()
     }
 
@@ -1533,6 +1608,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             IDrag.NONE -> return
         }
         iChanged = true
+        if (noteInk.isNotEmpty()) noteInkM = noteMatrix(st, it)
         layer.invalidate()
     }
 
@@ -1540,9 +1616,13 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         if (iDrag == IDrag.NONE) return
         iDrag = IDrag.NONE
         val before = iBefore
-        // A text box keeps the height its text needs at the new width.
+        val inkAct = commitNoteInk()
         selItem?.takeIf { iChanged && it.type == ItemType.TEXT }?.let { val nh = TextArt.height(it.text, it.style, it.w); it.cy += (nh - it.h) / 2; it.h = nh }
-        if (iChanged && before != null) { selItem?.let { growPagesForRect(it.bounds()) }; pushItems(before) } else notifyItem()
+        if (iChanged && before != null) {
+            selItem?.let { growPagesForRect(it.bounds()) }
+            val itemsAct = Act.Items(before, snapshotItems())
+            push(if (inkAct != null) Act.Group(listOf(itemsAct, inkAct)) else itemsAct); notifyItem(); layer.invalidate()
+        } else notifyItem()
         iBefore = null; iStart = null; iPointer = -1
         layer.invalidate()
     }
@@ -2125,7 +2205,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         private fun pageSig(i: Int, r: RectF, moving: Boolean): Long {
             var h = 1125899906842597L
             fun mix(v: Long) { h = h * 31 + v }
-            mix(paper.ordinal.toLong()); mix(paperColor.toLong()); mix(if (moving) 1 else 0)
+            mix(paper.ordinal.toLong()); mix(paperColor.toLong()); mix(if (moving) 1 else 0); mix(if (noteInkM != null) noteInk.size.toLong() + 1 else 0)
             pdfBg[i]?.let { mix(it.file.hashCode().toLong()); mix(it.index.toLong()); mix(pdf.readyWidth(it).toLong()) }
             for (st in strokes) {
                 val b = boundsOf(st)
@@ -2162,6 +2242,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 val b = boundsOf(st)
                 if (b.bottom < r.top || b.top > r.bottom || b.right < visLeft || b.left > visRight) continue
                 if (moving && selection.any { it === st }) continue
+                if (noteInkM != null && noteInk.any { it === st }) continue
                 renderer.draw(c, st, tm)
             }
         }
@@ -2245,6 +2326,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                     c.save(); c.concat(m); c.clipRect(region); drawPageContent(c, i, m, moving, visLeft, visRight); c.restore()
                 }
             }
+            drawMovingNoteInk(c)
             c.save(); c.concat(m)
             if (moving) for (it in items) if (selItems.any { x -> x === it }) { c.save(); c.concat(selT); itemPainter.draw(c, it); c.restore() }
             preview?.let { renderer.draw(c, it, m) }   // the snapped shape while the pen is still down

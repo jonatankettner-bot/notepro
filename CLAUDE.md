@@ -119,13 +119,17 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   short side whose neighbours are parallel), a consistent lean = parallelogram, a zigzag never becomes a line.
   Unit tests: `app/src/test/.../ShapeRecognizerTest.kt` (`./gradlew testDebugUnitTest`) — run them after any
   recognizer change.
-  Handles and the pen (owner's rule, lessons 2026-12, NoteCanvasView "pending grab"): with an ink tool the pen
-  on a handle / selected item starts writing; it grabs only after resting `GRAB_MS` (300 ms), a tap leaves no
-  dot. A finger grabs at once. The S Pen button (and the eraser tool) always erases, even on a handle.
+  Handles and the pen (owner, 2026-12-08, checked in Notability: its pen grabs handles at once): the pen right ON a
+  handle dot (≤18 dp: shape handles, ↻, item corners) grabs it at once. Near a handle (18–26 dp), on a shape's
+  outline or inside a selected item it writes, and grabs only after resting `GRAB_MS` (300 ms, "pending grab");
+  a tap there leaves no dot. A finger grabs at once. The S Pen button (and the eraser tool) always erases, even on a handle.
   Line / arrow tool (lessons round 2): `LineShape` has `kind` (straight / elbow / curved), `startEnd` / `endEnd`
   (`LineEnd`: none, open arrow, filled triangle, circle, diamond; filled marks are traced as shrinking rings,
   so the whole line stays ONE ink stroke) and a middle handle (bends a straight line into a curve; slides the
-  elbow). Shapes popover → "קו / חץ" panel (prefs `line.kind`, `line.se`, `line.ee`); "צייר קו בעט" sets
+  elbow).
+  The middle handle is free (owner, 2026-12-08; `midU` / `midV` = along / sideways fractions of the length):
+  CURVED = two quadratic pieces through it, parallel to start->end there (Notability's curve); ELBOW = its middle
+  part goes through it, dragged past the ends it becomes a U. Old "bend" / "f" JSON still loads. Shapes popover → "קו / חץ" panel (prefs `line.kind`, `line.se`, `line.ee`); "צייר קו בעט" sets
   `NoteCanvasView.lineTool`: each pen drag draws one line until another tool is picked. Changing the style
   while a line shows its handles restyles it (`restyleEditedLine`). Every shape has an `id` (JSON "id").
   Connectors (lessons round 3, NoteCanvasView "connectors"): a closed shape showing handles has 4 blue arrows;
@@ -156,8 +160,13 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   editable) BEFORE anything changes: החלפה (ink → text box in the ink's colour and about its size) or
   הוספה מתחת (keeps the ink). One undo step (`replaceSelectionWithItem`).
 - `Items.kt` — page items under the ink: pictures (gallery / camera, copied into notes/<id>/media/,
-  ≤2048 px, EXIF-upright), stickers (emoji in 4 topics, drawn as bitmaps) and sticky notes (coloured card
-  with text). Saved in notes/<id>/items.json. On the canvas (NoteCanvasView "page items"): a finger tap
+  ≤2048 px, EXIF-upright), stickers and sticky notes.
+  Sticky notes (owner, 2026-12-08, like Notability): toolbar button / insert → `notePanel`: 6 colours + 13 papers
+  (`NoteTemplate`: blank, lined / grid / dots × 4 densities, stored in `style`, spacing scales with the note).
+  A tap places a 300×300 note, no text box: you write on it. Its ink (`inkOnNote`) moves / resizes / rotates
+  (`noteMatrix`, `commitNoteInk`), duplicates and deletes with it. Old notes with typed text keep "עריכה".
+  Illustrated stickers: 44 Fluent Emoji 3D PNGs (Microsoft, MIT; assets/stickers/fluent + its LICENSE file),
+  keys "asset:fluent/<name>.png", and own washi tapes "art:washi:<n>" drawn by `StickerArt`. Saved in notes/<id>/items.json. On the canvas (NoteCanvasView "page items"): a finger tap
   selects, then drag to move, corners to resize (notes: free w/h; others keep aspect), the ↻ handle to rotate
   (snaps to 15°). Lasso (owner's rule, 2026-11-28): it selects anything it touches even slightly — ink with a
   point inside the loop or crossed by the lasso line, items overlapping it (`lassoPick`) — and moves /

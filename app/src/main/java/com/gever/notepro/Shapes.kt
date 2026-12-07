@@ -138,10 +138,13 @@ class LineShape(
 ) : Shape() {
     /** Size of the end marks. 0 = automatic (from the length). */
     var head = head0
-    /** CURVED: sideways offset of the middle point, as a fraction of the length (+ = left of start->end). */
-    var bend = 0f
-    /** ELBOW: where the middle part sits, 0..1 from start to end. */
-    var elbowF = 0.5f
+    /**
+     * The middle handle, free (owner, 2026-12-08, like Notability): [midU] along start->end (0..1) and [midV] sideways,
+     * both as fractions of the length, so it follows when the ends move. CURVED: the curve passes through it and runs
+     * parallel to start->end there. ELBOW: it places the middle part (dragged past the ends it makes a U).
+     */
+    var midU = 0.5f
+    var midV = 0f
     /** Pen width, so filled ends are filled densely. Not saved. */
     var fillWidth = 3f
     /** Connector: ids of the shapes at its ends and their sides (0 right, 1 bottom, 2 left, 3 top), or 0 / -1. */
@@ -156,7 +159,7 @@ class LineShape(
     override val closed get() = false
     override val rotatable get() = false
     override fun copy() = LineShape(x1, y1, x2, y2, head, kind, startEnd, endEnd).also {
-        it.bend = bend; it.elbowF = elbowF; it.fillWidth = fillWidth
+        it.midU = midU; it.midV = midV; it.fillWidth = fillWidth
         it.fromId = fromId; it.fromSide = fromSide; it.toId = toId; it.toSide = toSide; it.id = id
     }
 
@@ -171,21 +174,40 @@ class LineShape(
         else -> abs(x2 - x1) >= abs(y2 - y1)
     }
 
+    /** The middle handle's point (page units). */
+    fun midPoint(): FloatArray {
+        val l = len(); val nx = -(y2 - y1) / l; val ny = (x2 - x1) / l
+        return floatArrayOf(x1 + midU * (x2 - x1) + nx * midV * l, y1 + midU * (y2 - y1) + ny * midV * l)
+    }
+
+    /** ELBOW route through the middle point: true = across-down-across (H-V-H), false = down-across-down. */
+    private fun elbowHVH(m: FloatArray): Boolean {
+        val horizontalFirst = elbowHorizontal()
+        return if (horizontalFirst) m[1] >= min(y1, y2) - 1f && m[1] <= max(y1, y2) + 1f
+               else !(m[0] >= min(x1, x2) - 1f && m[0] <= max(x1, x2) + 1f)
+    }
+
     /** The line itself as a polyline (no end marks). */
     fun path(): FloatArray = when (kind) {
         LineKind.CURVED -> {
-            val l = len(); val nx = -(y2 - y1) / l; val ny = (x2 - x1) / l
-            val mx = (x1 + x2) / 2 + nx * bend * l; val my = (y1 + y2) / 2 + ny * bend * l
-            val cx = 2 * mx - (x1 + x2) / 2; val cy = 2 * my - (y1 + y2) / 2      // the curve passes through (mx, my)
-            val n = 40
-            FloatArray(2 * (n + 1)) { i ->
-                val t = (i / 2) / n.toFloat(); val a = (1 - t) * (1 - t); val b = 2 * (1 - t) * t; val c = t * t
-                if (i % 2 == 0) a * x1 + b * cx + c * x2 else a * y1 + b * cy + c * y2
-            }
+            // Two quadratic pieces meeting at the middle point, where the curve runs parallel to start->end.
+            val l = len(); val dx = (x2 - x1) / l; val dy = (y2 - y1) / l
+            val m = midPoint()
+            val a1 = max(((m[0] - x1) * dx + (m[1] - y1) * dy), 0.08f * l)
+            val a2 = max(((x2 - m[0]) * dx + (y2 - m[1]) * dy), 0.08f * l)
+            val q1x = m[0] - dx * 0.5f * a1; val q1y = m[1] - dy * 0.5f * a1
+            val q2x = m[0] + dx * 0.5f * a2; val q2y = m[1] + dy * 0.5f * a2
+            val n = 24; val out = FloatArray(2 * (2 * n + 1))
+            for (i in 0..n) { val t = i / n.toFloat(); val a = (1 - t) * (1 - t); val b = 2 * (1 - t) * t; val c = t * t
+                out[2 * i] = a * x1 + b * q1x + c * m[0]; out[2 * i + 1] = a * y1 + b * q1y + c * m[1] }
+            for (i in 1..n) { val t = i / n.toFloat(); val a = (1 - t) * (1 - t); val b = 2 * (1 - t) * t; val c = t * t
+                out[2 * (n + i)] = a * m[0] + b * q2x + c * x2; out[2 * (n + i) + 1] = a * m[1] + b * q2y + c * y2 }
+            out
         }
         LineKind.ELBOW -> {
-            val pts = if (elbowHorizontal()) { val ex = x1 + elbowF * (x2 - x1); floatArrayOf(x1, y1, ex, y1, ex, y2, x2, y2) }
-                      else { val ey = y1 + elbowF * (y2 - y1); floatArrayOf(x1, y1, x1, ey, x2, ey, x2, y2) }
+            val m = midPoint()
+            val pts = if (elbowHVH(m)) floatArrayOf(x1, y1, m[0], y1, m[0], y2, x2, y2)
+                      else floatArrayOf(x1, y1, x1, m[1], x2, m[1], x2, y2)
             roundCorners(pts, 14f)
         }
         else -> floatArrayOf(x1, y1, x2, y2)
@@ -242,24 +264,23 @@ class LineShape(
 
     override fun handles(): FloatArray { val m = mid(); return floatArrayOf(x1, y1, x2, y2, m[0], m[1]) }
 
-    /** The middle handle: halfway along the curve / the middle part of the elbow. */
-    fun mid(): FloatArray = when (kind) {
-        LineKind.ELBOW -> if (elbowHorizontal()) floatArrayOf(x1 + elbowF * (x2 - x1), (y1 + y2) / 2) else floatArrayOf((x1 + x2) / 2, y1 + elbowF * (y2 - y1))
-        else -> { val l = len(); floatArrayOf((x1 + x2) / 2 - (y2 - y1) / l * bend * l, (y1 + y2) / 2 + (x2 - x1) / l * bend * l) }
+    /** Where the middle handle shows: on the curve / on the elbow's middle part. */
+    fun mid(): FloatArray {
+        val m = midPoint()
+        if (kind != LineKind.ELBOW) return m
+        return if (elbowHVH(m)) floatArrayOf(m[0], (y1 + y2) / 2) else floatArrayOf((x1 + x2) / 2, m[1])
     }
 
     override fun moveHandle(i: Int, x: Float, y: Float) {
         when (i) {
             0 -> { x1 = x; y1 = y }
             1 -> { x2 = x; y2 = y }
-            else -> when (kind) {
-                LineKind.ELBOW -> elbowF = if (elbowHorizontal()) ((x - x1) / (x2 - x1).let { if (abs(it) < 1e-3f) 1e-3f else it }).coerceIn(0f, 1f)
-                                           else ((y - y1) / (y2 - y1).let { if (abs(it) < 1e-3f) 1e-3f else it }).coerceIn(0f, 1f)
-                else -> {
-                    val l = len()
-                    bend = ((x - (x1 + x2) / 2) * -(y2 - y1) / l + (y - (y1 + y2) / 2) * (x2 - x1) / l) / l
-                    if (abs(bend) < 0.02f) bend = 0f                  // back to straight
-                    kind = if (bend == 0f) LineKind.STRAIGHT else LineKind.CURVED
+            else -> {
+                val l = len(); val dx = (x2 - x1) / l; val dy = (y2 - y1) / l
+                midU = ((x - x1) * dx + (y - y1) * dy) / l
+                midV = ((x - x1) * -dy + (y - y1) * dx) / l
+                if (kind != LineKind.ELBOW) {
+                    if (abs(midV) < 0.02f) { midV = 0f; midU = 0.5f; kind = LineKind.STRAIGHT } else kind = LineKind.CURVED
                 }
             }
         }
@@ -272,7 +293,7 @@ class LineShape(
     override fun center() = floatArrayOf((x1 + x2) / 2, (y1 + y2) / 2)
     override fun mirror(c: Float, horizontal: Boolean) {
         if (horizontal) { x1 = 2 * c - x1; x2 = 2 * c - x2 } else { y1 = 2 * c - y1; y2 = 2 * c - y2 }
-        bend = -bend
+        midV = -midV
         fun m(side: Int) = if (side < 0) side else if (horizontal) (if (side % 2 == 0) (side + 2) % 4 else side) else (if (side % 2 == 1) (side + 2) % 4 else side)
         fromSide = m(fromSide); toSide = m(toSide)
     }
@@ -280,8 +301,8 @@ class LineShape(
     override fun edges() = if (kind == LineKind.STRAIGHT) floatArrayOf(x1, y1, x2, y2) else FloatArray(0)
     override fun toJson(): JSONObject = json("line", floatArrayOf(x1, y1, x2, y2, head)).apply {
         if (kind != LineKind.STRAIGHT) put("k", kind)
-        if (bend != 0f) put("bend", bend.toDouble())
-        if (elbowF != 0.5f) put("f", elbowF.toDouble())
+        if (midU != 0.5f) put("mu", midU.toDouble())
+        if (midV != 0f) put("mv", midV.toDouble())
         put("se", startEnd); put("ee", endEnd)
         if (fromId != 0L) { put("a", fromId); put("as", fromSide) }
         if (toId != 0L) { put("b", toId); put("bs", toSide) }
@@ -294,7 +315,8 @@ class LineShape(
             // Before the line tool, a head meant an open arrow at the end.
             val l = LineShape(p[0], p[1], p[2], p[3], head, o.optInt("k", 0), o.optInt("se", 0),
                 o.optInt("ee", if (head > 0f) LineEnd.ARROW else LineEnd.NONE))
-            l.bend = o.optDouble("bend", 0.0).toFloat(); l.elbowF = o.optDouble("f", 0.5).toFloat()
+            l.midV = o.optDouble("mv", o.optDouble("bend", 0.0)).toFloat()
+            l.midU = o.optDouble("mu", 0.5).toFloat()
             l.fromId = o.optLong("a", 0L); l.fromSide = o.optInt("as", -1); l.toId = o.optLong("b", 0L); l.toSide = o.optInt("bs", -1)
             return l
         }
