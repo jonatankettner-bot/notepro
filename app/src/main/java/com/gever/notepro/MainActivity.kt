@@ -40,8 +40,8 @@ private const val REQ_CAMERA = 42
 /** "הערה · 27 בנוב׳ 2026" */
 fun defaultTitle(): String = "הערה · " + SimpleDateFormat("d בMMM yyyy", Locale.forLanguageTag("he")).format(Date())
 
-private val ERASER_SIZES = floatArrayOf(6f, 12f, 24f)   // radius, screen dp
-private val DOT_RADII = floatArrayOf(3f, 5f, 8f)         // how the 3 width presets look
+/** Eraser radius in screen dp, 12 steps (owner, 2026-12-07: a slider like the pen's, saved per slot). */
+private val ERASER_SCALE = floatArrayOf(3f, 4.5f, 6f, 8f, 10f, 12f, 15f, 18f, 22f, 27f, 33f, 40f)
 
 /**
  * Note editor, Notability-style layout with our own look:
@@ -377,6 +377,8 @@ class MainActivity : Activity() {
     private val fountainInk = InkSettings("fountain", intArrayOf(PALETTE[0], 0xFF1E3A8A.toInt(), 0xFF9F1239.toInt()), intArrayOf(6, 8, 10), PEN_WIDTHS)
     private val pencilInk = InkSettings("pencil", intArrayOf(0xFF4B5563.toInt(), PALETTE[0], PALETTE[3]), intArrayOf(3, 5, 7), PEN_WIDTHS)
     private val hlInk = InkSettings("hl", intArrayOf(HL_PALETTE[0], HL_PALETTE[10], HL_PALETTE[4]), intArrayOf(4, 7, 9), HL_WIDTHS)
+    /** Only its 3 width slots are used: the eraser sizes. */
+    private val eraserInk = InkSettings("eraser", intArrayOf(0xFF9AA3AF.toInt()), intArrayOf(3, 6, 9), ERASER_SCALE)
     private fun inkFor(t: Tool) = when (t) {
         Tool.PEN -> penInk; Tool.FOUNTAIN -> fountainInk; Tool.PENCIL -> pencilInk; Tool.HIGHLIGHTER -> hlInk; else -> null
     }
@@ -390,7 +392,8 @@ class MainActivity : Activity() {
 
     /** Restores the toolbar's saved state: per-tool colours and widths, pen style, last tool, collapsed row. */
     private fun loadToolPrefs() {
-        for (ink in listOf(penInk, fountainInk, pencilInk, hlInk)) ink.load(prefs)
+        for (ink in listOf(penInk, fountainInk, pencilInk, hlInk, eraserInk)) ink.load(prefs)
+        canvas.eraserRadiusDp = eraserInk.size
         canvas.penType = runCatching { PenType.valueOf(prefs.str("pen.type", "PRESSURE")) }.getOrDefault(PenType.PRESSURE)
         canvas.penEffect = runCatching { PenEffect.valueOf(prefs.str("pen.effect", "NONE")) }.getOrDefault(PenEffect.NONE)
         canvas.stabilization = prefs.int("pen.stab", 0).coerceIn(0, 10)
@@ -498,10 +501,18 @@ class MainActivity : Activity() {
                 optionsRow.addView(filterChip)
             }
             Tool.ERASER -> {
-                ERASER_SIZES.forEachIndexed { i, r ->
-                    optionsRow.addView(WidthDot(this, DOT_RADII[i], r == canvas.eraserRadiusDp, 0xFF9AA3AF.toInt()).apply {
-                        setOnClickListener { canvas.eraserRadiusDp = r; refresh() }
-                    }, LinearLayout.LayoutParams(dp(42), dp(48)))
+                // Sizes: tap = use, tap the selected one = size slider (12 steps), saved in that slot.
+                val er = eraserInk
+                for (k in 0..2) {
+                    val dot = WidthDot(this, dotRadius(er, er.widths[k]), k == er.widthIdx, 0xFF9AA3AF.toInt())
+                    dot.contentDescription = "גודל מחק ${er.widths[k]}"
+                    dot.setOnClickListener {
+                        if (k == er.widthIdx) showWidthPopover(dot, er.steps, er.widths[k], label = "גודל") { v ->
+                            er.widths[k] = v; er.save(prefs); canvas.eraserRadiusDp = er.size
+                            dot.dotRadiusDp = dotRadius(er, v); dot.invalidate()
+                        } else { er.widthIdx = k; er.save(prefs); canvas.eraserRadiusDp = er.size; refresh() }
+                    }
+                    optionsRow.addView(dot, LinearLayout.LayoutParams(dp(42), dp(48)))
                 }
                 optionsRow.addView(vDivider())
                 optionsRow.addView(chip("מחיקת קו שלם", canvas.eraserMode == EraserMode.WHOLE) { canvas.eraserMode = EraserMode.WHOLE; refresh() })
@@ -660,8 +671,7 @@ class MainActivity : Activity() {
                 }
             })
         }, LinearLayout.LayoutParams(dp(260), -2))
-        val pw = showPopover(anchor, col)
-        pw.setOnDismissListener { refresh() }
+        showPopover(anchor, col) { refresh() }
     }
 
     private fun chip(text: String, on: Boolean, onClick: () -> Unit) = TextView(this).apply {

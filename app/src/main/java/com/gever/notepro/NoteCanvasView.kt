@@ -132,6 +132,23 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     private var currentId: InProgressStrokeId? = null
     private var erasing = false
     private var eraseFromTool = false
+
+    // Eraser cursor (owner, 2026-12-07): a white dot with a thin dark outline the size of the eraser,
+    // shown while erasing and while the pen hovers with the eraser tool or with its side button pressed.
+    private var cursorOn = false
+    private var cursorX = 0f; private var cursorY = 0f
+    private fun showEraserCursor(x: Float, y: Float) { cursorOn = true; cursorX = x; cursorY = y; layer.invalidate() }
+    private fun hideEraserCursor() { if (cursorOn) { cursorOn = false; layer.invalidate() } }
+
+    override fun dispatchHoverEvent(e: MotionEvent): Boolean {
+        val stylus = e.getToolType(0).let { it == MotionEvent.TOOL_TYPE_STYLUS || it == MotionEvent.TOOL_TYPE_ERASER }
+        if (stylus && !erasing) {
+            val button = e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER || (e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+            if (e.actionMasked != MotionEvent.ACTION_HOVER_EXIT && (tool == Tool.ERASER || button)) showEraserCursor(e.x, e.y)
+            else hideEraserCursor()
+        }
+        return super.dispatchHoverEvent(e)
+    }
     private val erasedNow = mutableListOf<Pair<Stroke, Int>>()
     private val addedNow = mutableListOf<Stroke>()
     private var gesturing = false
@@ -390,6 +407,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         if (erasing) {
             if (erasedNow.isNotEmpty() || addedNow.isNotEmpty()) push(Act.Edit(erasedNow.toList(), addedNow.toList()))
             erasedNow.clear(); addedNow.clear(); erasing = false
+            hideEraserCursor()
             onEraseEnded?.invoke(eraseFromTool)
         } else currentId?.let { id ->
             if (canceled) ink.cancelStroke(id, e) else { predictor.record(e); ink.finishStroke(e, penPointer, id) }
@@ -465,6 +483,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     }
 
     private fun eraseAt(x: Float, y: Float) {
+        showEraserCursor(x, y)
         val p = toWorld(x, y)
         val r = eraserRadiusDp * d / s
         val box = ImmutableBox.fromCenterAndDimensions(ImmutableVec(p[0], p[1]), 2 * r, 2 * r)
@@ -1665,7 +1684,14 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             }
             c.restore()
             drawShapeUi(c)
+            if (cursorOn) {
+                val r = eraserRadiusDp * d
+                c.drawCircle(cursorX, cursorY, r, cursorFill)
+                c.drawCircle(cursorX, cursorY, r, cursorEdge)
+            }
         }
+        private val cursorFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        private val cursorEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 0.8f * d; color = 0xFF1F1F24.toInt() }
 
         fun drawPattern(c: Canvas, p: RectF) {
             when (paper) {

@@ -79,7 +79,7 @@ class Bubble(ctx: Context) : FrameLayout(ctx) {
 }
 
 /** Shows [content] in a [Bubble] under (or, if there is no room, over) [anchor]. */
-fun showPopover(anchor: View, content: View, innerPadDp: Int = 14): PopupWindow {
+fun showPopover(anchor: View, content: View, innerPadDp: Int = 14, onDismiss: (() -> Unit)? = null): PopupWindow {
     val ctx = anchor.context
     val bubble = Bubble(ctx)
     bubble.addView(content)
@@ -99,6 +99,14 @@ fun showPopover(anchor: View, content: View, innerPadDp: Int = 14): PopupWindow 
     bubble.arrowX = (cx - x).toFloat()
     val pw = PopupWindow(bubble, w, h, true).apply {
         setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT)); isOutsideTouchable = true; isClippingEnabled = false
+        // Not touch-modal: a touch outside closes the popover AND still reaches the page, so the pen
+        // (and its side-button eraser) works at once while a popover is open (owner, 2026-12-07).
+        isTouchModal = false
+        // The same touch must not reopen the popover from its own button.
+        setOnDismissListener {
+            anchor.isEnabled = false; anchor.postDelayed({ anchor.isEnabled = true }, 300)
+            onDismiss?.invoke()
+        }
     }
     pw.showAtLocation(anchor, Gravity.TOP or Gravity.LEFT, x, y)
     return pw
@@ -521,15 +529,15 @@ class ColorPickerDialog(private val act: Activity, initial: Int, private val onP
 }
 
 /** "עובי: N" with a step slider; [onChange] gets the new step. */
-fun showWidthPopover(anchor: View, steps: Int, value: Int, onChange: (Int) -> Unit) {
+fun showWidthPopover(anchor: View, steps: Int, value: Int, label: String = "עובי", onChange: (Int) -> Unit) {
     val ctx = anchor.context
     val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     val title = TextView(ctx).apply {
-        text = "עובי: $value"; textSize = 17f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        text = "$label: $value"; textSize = 17f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         textAlignment = View.TEXT_ALIGNMENT_VIEW_START
     }
     col.addView(title)
-    col.addView(StepSlider(ctx, steps, value) { v -> title.text = "עובי: $v"; onChange(v) },
+    col.addView(StepSlider(ctx, steps, value) { v -> title.text = "$label: $v"; onChange(v) },
         LinearLayout.LayoutParams(ctx.dpi(320), -2).apply { topMargin = ctx.dpi(10) })
     showPopover(anchor, col, innerPadDp = 18)
 }

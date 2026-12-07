@@ -84,7 +84,12 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   long-press = change/remove, + adds up to 6) | 3 width presets (tap selected = width slider) | pen style.
   Per-tool colours/widths live in `InkSettings.kt` and are saved in Prefs (keys `pen.*`, `fountain.*`,
   `pencil.*`, `hl.*`, `pen.type`, `pen.effect`, `pen.stab`, `tool`, `recentColors`).
-- `Popovers.kt` — Bubble popover with arrow (`showPopover`), colour popover (recent colours, 4 swipeable
+- Eraser options row: 3 size slots from a 12-step scale (`ERASER_SCALE`, radius 3–40 dp; tap the selected
+  slot = size slider; saved as `eraser.*` through an `InkSettings`) + Whole / Partial. While erasing, and while the
+  pen hovers with the eraser tool or side button, NoteCanvasView draws the eraser cursor (white dot, thin dark edge).
+- `Popovers.kt` — Bubble popover with arrow (`showPopover`; not touch-modal: a touch outside closes it and still
+  reaches the page, so the pen and its side-button eraser work while a popover is open; its anchor is disabled
+  for 300 ms after closing so the same tap doesn't reopen it), colour popover (recent colours, 4 swipeable
   palette pages from `COLOR_PAGES`, eyedropper, custom colour dialog), width slider, pen style popover
   (variable / fixed / dashed / dotted, rainbow / glitter effects, stabilization 0.0–1.0), shared small views.
 - `Brushes.kt` — `Families`: every brush family and the 1-byte code stored per stroke in ink.bin
@@ -142,4 +147,6 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   adaptive `mipmap-anydpi-v26/ic_launcher.xml` (blue background, tilted ruled page, highlighter stripe,
   handwriting line), own design.
 - Round 2 plan and order: docs/design-research.md → "Round 2 build plan".
+- Owner's lessons from real note-taking (Hebrew, priorities, shape-recognition bugs to fix, chemistry tools wish list,
+  performance target 0% janky frames): docs/lessons-he.md. Read it before planning the next feature.
 - `Updater.kt` — GitHub release check + PackageInstaller update flow.
