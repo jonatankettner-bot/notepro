@@ -123,6 +123,15 @@ class NoteStore(ctx: Context) {
         if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
     }
 
+    /** Imported PDF pages used as page backgrounds (JSON, see PdfBg). */
+    fun loadPdf(id: String): String? = File(File(notesDir, id), "pdf.json").takeIf { it.exists() }?.readText()
+
+    fun savePdf(id: String, json: String) {
+        val f = File(File(notesDir, id).apply { mkdirs() }, "pdf.json")
+        val tmp = File(f.path + ".tmp"); tmp.writeText(json)
+        if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+    }
+
     /** Folder of the note's inserted pictures. */
     fun mediaDir(id: String): File = File(File(notesDir, id), "media").apply { mkdirs() }
 

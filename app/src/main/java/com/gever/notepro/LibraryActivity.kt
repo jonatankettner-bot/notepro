@@ -37,6 +37,7 @@ private val FOLDER_COLORS = intArrayOf(
     0xFF7B3FE4.toInt(), 0xFF0EA5E9.toInt(), 0xFFEC4899.toInt(), 0xFF6B7280.toInt())
 private const val SIDEBAR_BG = 0xFFF4F6F9.toInt()
 private const val DESK_BG = 0xFFFFFFFF.toInt()
+private const val REQ_PDF_NOTE = 51
 
 /**
  * Library (home) screen: sidebar with sections and nested folders, a grid of note cards, search,
@@ -359,8 +360,25 @@ class LibraryActivity : Activity() {
                 PaperDialog(this, NoteCanvasView.Paper.LINED, Color.WHITE) { p, c -> open(store.create(defaultTitle(), currentFolder(), p.name, c)) }.show()
             },
             MenuItem("תיקייה חדשה") { folderDialog(null, currentFolder()) },
-            MenuItem("ייבוא PDF (בקרוב)", enabled = false, separatorBefore = true),
+            MenuItem("ייבוא PDF…", separatorBefore = true) { pickPdf() },
         ))
+    }
+
+    private fun pickPdf() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf").addCategory(Intent.CATEGORY_OPENABLE)
+        runCatching { startActivityForResult(i, REQ_PDF_NOTE) }.onFailure { Toast.makeText(this, "לא נמצא בוחר קבצים", Toast.LENGTH_SHORT).show() }
+    }
+
+    /** A new note named after the PDF; the editor copies the PDF in and puts its pages in the note. */
+    @Deprecated("Activity result API is enough for one request")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (requestCode != REQ_PDF_NOTE || resultCode != RESULT_OK || uri == null) return
+        val pr = Prefs(this)
+        val n = store.create(PdfImport.displayName(this, uri) ?: defaultTitle(), currentFolder(), pr.defaultPaper, pr.defaultPaperColor)
+        startActivity(Intent(this, MainActivity::class.java).putExtra(EXTRA_NOTE, n.id).putExtra(EXTRA_IMPORT_PDF, true)
+            .setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }
 
     private fun currentFolder() = (section as? Section.InFolder)?.id

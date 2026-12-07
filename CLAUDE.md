@@ -69,7 +69,7 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
    their icons, colours or branding. Icons are Material Symbols (Apache 2.0) in res/drawable.
 3. Tools: highlighter, colors/widths, lasso select + move/resize, undo/redo polish.
 4. Organization: subjects → notebooks, local save.
-5. PDF import and annotation (lecture slides).
+5. PDF import and annotation (lecture slides) — v1 done (2026-12-07): each PDF page becomes a page background.
 6. Audio recording synced to ink (Notability's signature feature).
 7. Cloud sync across devices.
 
@@ -194,5 +194,13 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   handwriting line), own design.
 - Round 2 plan and order: docs/design-research.md → "Round 2 build plan".
 - `Updater.kt` — GitHub release check + PackageInstaller update flow.
+- `PdfPages.kt` — PDF import v1 (2026-12-07). `PdfImport.copyIn` copies the PDF into notes/<id>/media/<uuid>.pdf and
+  reads page sizes; `PdfBg` (file, page index, size) per note page, saved in notes/<id>/pdf.json. `PdfBackgrounds`
+  renders pages with PdfRenderer on one background thread (LRU 160 MB; width follows the zoom, 2048 px minimum,
+  ≤12 M pixels) and calls back to redraw. NoteCanvasView `pdfBg` map: drawn by PaperLayer `drawBackground`
+  (fitted to the page width at the top, paper pattern under a landscape slide), part of `pageSig`; page
+  insert / duplicate / delete and undo shift it (`Act.Edit` bgBefore/bgAfter); `importPdf` puts the pages after the
+  last used page (one undo step). Entry points: editor insert menu "PDF / מצגת הרצאה…", library + ▾ "ייבוא PDF…"
+  (new note named after the file; MainActivity gets the uri with `EXTRA_IMPORT_PDF`). Ink and eraser never touch it.
 - Owner's lessons from real note-taking (Hebrew: priorities, shape-recognition bugs, chemistry tools wish list,
   performance target 0% janky frames): docs/lessons-he.md. Read it before planning the next feature.

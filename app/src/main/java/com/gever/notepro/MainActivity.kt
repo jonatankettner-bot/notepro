@@ -36,6 +36,9 @@ import java.util.Locale
 const val EXTRA_NOTE = "note_id"
 private const val REQ_GALLERY = 41
 private const val REQ_CAMERA = 42
+private const val REQ_PDF = 43
+/** Set by the library's "ייבוא PDF": the new note imports this PDF (intent data) when it opens. */
+const val EXTRA_IMPORT_PDF = "import_pdf"
 
 /** "הערה · 27 בנוב׳ 2026" */
 fun defaultTitle(): String = "הערה · " + SimpleDateFormat("d בMMM yyyy", Locale.forLanguageTag("he")).format(Date())
@@ -239,7 +242,9 @@ class MainActivity : Activity() {
         canvas.restoreShapes(store.loadShapes(meta.id))
         canvas.mediaDir = store.mediaDir(meta.id)
         canvas.restoreItems(store.loadItems(meta.id))
+        canvas.restorePdf(store.loadPdf(meta.id))
         canvas.restorePages(meta.pages, meta.bookmarks)
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_IMPORT_PDF, false)) intent.data?.let { importPdf(it) }
         meta.opened = System.currentTimeMillis(); store.saveMeta(meta)
 
         canvas.onHistoryChanged = { refreshHistory(); scheduleAutosave() }
@@ -310,6 +315,8 @@ class MainActivity : Activity() {
 
     override fun onPause() { super.onPause(); ui.removeCallbacks(autosave); save() }
 
+    override fun onDestroy() { super.onDestroy(); canvas.releasePdf() }
+
     // Autosave a few seconds after the last change, so a crash or a forced close (e.g. installing an
     // update while a note is open) loses at most a few seconds of writing, not the whole session.
     private val autosave = Runnable { if (!isFinishing) save() }
@@ -323,7 +330,7 @@ class MainActivity : Activity() {
         meta.pages = canvas.pages; meta.bookmarks = canvas.bookmarks.toList()
         if (canvas.dirty) {
             store.saveStrokes(meta.id, canvas.strokesSnapshot()); store.saveShapes(meta.id, canvas.shapesJson())
-            store.saveItems(meta.id, canvas.itemsJson())
+            store.saveItems(meta.id, canvas.itemsJson()); store.savePdf(meta.id, canvas.pdfJson())
         }
         store.saveMeta(meta)
         store.saveThumbnail(meta.id, canvas.renderThumbnail(360))
@@ -851,7 +858,29 @@ class MainActivity : Activity() {
             MenuItem("פתק דביק") { addStickyNote() },
             MenuItem("תיבת טקסט") { addTextBox() },
             MenuItem("נוסחה / כימיה (LaTeX)…") { mathDialog(null) },
+            MenuItem("PDF / מצגת הרצאה…", separatorBefore = true) { pickPdf() },
         ), minWidthDp = 200)
+    }
+
+    private fun pickPdf() {
+        val i = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf").addCategory(android.content.Intent.CATEGORY_OPENABLE)
+        runCatching { startActivityForResult(i, REQ_PDF) }.onFailure { Toast.makeText(this, "לא נמצא בוחר קבצים", Toast.LENGTH_SHORT).show() }
+    }
+
+    /** Copies the PDF into the note (in the background) and puts its pages after the last used page. */
+    private fun importPdf(uri: android.net.Uri) {
+        Toast.makeText(this, "מייבא PDF…", Toast.LENGTH_SHORT).show()
+        val dir = store.mediaDir(meta.id)
+        Thread {
+            val res = PdfImport.copyIn(this, uri, dir)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (res == null) { Toast.makeText(this, "לא הצלחתי לפתוח את ה-PDF (אולי הוא מוגן בסיסמה)", Toast.LENGTH_LONG).show(); return@runOnUiThread }
+                val start = canvas.importPdf(res.second)
+                val n = res.second.size
+                Toast.makeText(this, if (n == 1) "נוסף עמוד אחד (עמוד ${start + 1})" else "נוספו $n עמודים (מעמוד ${start + 1})", Toast.LENGTH_SHORT).show()
+            }
+        }.start()
     }
 
     private fun pickImage() {
@@ -876,6 +905,7 @@ class MainActivity : Activity() {
         when (requestCode) {
             REQ_GALLERY -> data?.data?.let { uri -> importImage { contentResolver.openInputStream(uri) } }
             REQ_CAMERA -> cameraFile?.takeIf { it.exists() }?.let { f -> importImage { f.inputStream() } }
+            REQ_PDF -> data?.data?.let { importPdf(it) }
         }
     }
 

@@ -107,13 +107,17 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     var pages = 1; private set
     /** Bookmarked pages (0-based). */
     val bookmarks = sortedSetOf<Int>()
+    /** Pages whose background is a page of an imported PDF (lecture slides). */
+    private val pdfBg = HashMap<Int, PdfBg>()
+    private val pdf = PdfBackgrounds({ mediaDir }) { layer.invalidate() }
 
     private sealed class Act {
         class Add(val s: Stroke) : Act()
         /** An eraser pass or page operation: strokes removed (with their old index) and strokes added. */
         class Edit(val removed: List<Pair<Stroke, Int>>, val added: List<Stroke>,
                    val pagesBefore: Int = -1, val pagesAfter: Int = -1,
-                   val marksBefore: Set<Int>? = null, val marksAfter: Set<Int>? = null) : Act()
+                   val marksBefore: Set<Int>? = null, val marksAfter: Set<Int>? = null,
+                   val bgBefore: Map<Int, PdfBg>? = null, val bgAfter: Map<Int, PdfBg>? = null) : Act()
         /** A change to the page items (pictures, stickers, notes): the whole list before and after. */
         class Items(val before: List<PageItem>, val after: List<PageItem>) : Act()
         /** Several changes made by one action (e.g. moving a lasso selection of ink and pictures). */
@@ -726,7 +730,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     fun strokesSnapshot(): List<Stroke> = strokes.toList()
 
     fun load(list: List<Stroke>) {
-        exitEdit(); strokes.clear(); bounds.clear(); undoS.clear(); redoS.clear(); shapes.clear()
+        exitEdit(); strokes.clear(); bounds.clear(); undoS.clear(); redoS.clear(); shapes.clear(); pdfBg.clear()
         strokes.addAll(list)
         var lastPage = 0
         for (st in list) lastPage = maxOf(lastPage, floor((boundsOf(st).bottom - GAP) / (PAGE_H + GAP)).toInt())
@@ -746,7 +750,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         c.concat(tm)
         val page = RectF(0f, top, PAGE_W, top + PAGE_H)
         c.drawRect(page, Paint().apply { color = paperColor })
-        layer.drawPattern(c, page)
+        layer.drawBackground(c, pageIndex, page, widthPx)
         for (it in items) { val b = it.bounds(); if (b.bottom > page.top && b.top < page.bottom) itemPainter.draw(c, it) }
         for (hlPass in booleanArrayOf(true, false)) for (st in strokes) {
             if (Families.isHighlighter(st.brush.family) != hlPass) continue
@@ -801,9 +805,14 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         strokes.addAll(added)
         val newMarks = bookmarks.mapNotNull { b -> when { b == dropPage -> null; b >= shiftFrom -> b + shift; else -> b } }.toSet()
         bookmarks.clear(); bookmarks.addAll(newMarks)
+        val bgBefore = pdfBg.toMap()
+        val newBg = HashMap<Int, PdfBg>()
+        for ((p, bg) in bgBefore) when { p == dropPage -> Unit; p >= shiftFrom -> newBg[p + shift] = bg; else -> newBg[p] = bg }
+        if (copyPage >= 0) bgBefore[copyPage]?.let { newBg[copyPage + 1] = it }
+        pdfBg.clear(); pdfBg.putAll(newBg)
         val before = pages
         pages = maxOf(1, newPages)
-        push(Act.Edit(removed, added, before, pages, marksBefore, bookmarks.toSet()))
+        push(Act.Edit(removed, added, before, pages, marksBefore, bookmarks.toSet(), bgBefore, pdfBg.toMap()))
         clampAndApply(); layer.invalidate()
     }
 
@@ -818,6 +827,42 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         pages = maxOf(pages, count); bookmarks.clear(); bookmarks.addAll(marks.filter { it < pages })
         if (width > 0) clampAndApply()
     }
+
+    // ---- imported PDF pages ----
+    fun pdfJson(): String = PdfBg.mapToJson(pdfBg)
+
+    /** Restores the note's PDF page backgrounds (after load()). */
+    fun restorePdf(json: String?) {
+        pdfBg.clear(); pdfBg.putAll(PdfBg.mapFromJson(json))
+        pdfBg.keys.maxOrNull()?.let { pages = maxOf(pages, it + 2) }
+        if (width > 0) clampAndApply()
+        layer.invalidate()
+    }
+
+    /** The page after the last one with anything on it (ink, items or a PDF page); 0 for an empty note. */
+    fun firstFreePage(): Int {
+        var last = -1
+        for (st in strokes) last = maxOf(last, pageOf(st))
+        for (it in items) last = maxOf(last, floor((it.cy - GAP / 2) / (PAGE_H + GAP)).toInt())
+        pdfBg.keys.maxOrNull()?.let { last = maxOf(last, it) }
+        return last + 1
+    }
+
+    /** Puts the PDF's pages on the pages after the last used one, one undo step. Returns the first page. */
+    fun importPdf(list: List<PdfBg>): Int {
+        exitEdit(); deselectItem(); clearSelection()
+        val start = firstFreePage()
+        val bgBefore = pdfBg.toMap(); val before = pages
+        list.forEachIndexed { k, bg -> pdfBg[start + k] = bg }
+        pages = maxOf(pages, start + list.size + 1)
+        push(Act.Edit(emptyList(), emptyList(), before, pages, null, null, bgBefore, pdfBg.toMap()))
+        clampAndApply(); layer.invalidate()
+        scrollToPage(start)
+        return start
+    }
+
+    /** Closes the PDF files (activity is going away). */
+    fun releasePdf() = pdf.close()
 
     fun undo() {
         exitEdit(); deselectItem()
@@ -835,6 +880,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 for (p in a.removed.asReversed()) strokes.add(p.second.coerceAtMost(strokes.size), p.first)
                 if (a.pagesBefore > 0) pages = a.pagesBefore
                 a.marksBefore?.let { bookmarks.clear(); bookmarks.addAll(it) }
+                a.bgBefore?.let { pdfBg.clear(); pdfBg.putAll(it) }
                 if (a.pagesBefore > 0) clampAndApply()
             }
             is Act.Items -> { items.clear(); items.addAll(a.before.map { it.copy() }) }
@@ -850,6 +896,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 strokes.addAll(a.added)
                 if (a.pagesAfter > 0) pages = a.pagesAfter
                 a.marksAfter?.let { bookmarks.clear(); bookmarks.addAll(it) }
+                a.bgAfter?.let { pdfBg.clear(); pdfBg.putAll(it) }
                 if (a.pagesAfter > 0) clampAndApply()
             }
             is Act.Items -> { items.clear(); items.addAll(a.after.map { it.copy() }) }
@@ -2075,10 +2122,11 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         private fun pageRegion(i: Int, r: RectF) { val top = pageTop(i); r.set(-40f, top - GAP / 2, PAGE_W + 40f, top + PAGE_H + GAP / 2) }
 
         /** Changes whenever anything drawn in the region changes (strokes are immutable, so identity is enough). */
-        private fun pageSig(r: RectF, moving: Boolean): Long {
+        private fun pageSig(i: Int, r: RectF, moving: Boolean): Long {
             var h = 1125899906842597L
             fun mix(v: Long) { h = h * 31 + v }
             mix(paper.ordinal.toLong()); mix(paperColor.toLong()); mix(if (moving) 1 else 0)
+            pdfBg[i]?.let { mix(it.file.hashCode().toLong()); mix(it.index.toLong()); mix(pdf.readyWidth(it).toLong()) }
             for (st in strokes) {
                 val b = boundsOf(st)
                 if (b.bottom < r.top || b.top > r.bottom) continue
@@ -2102,7 +2150,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             page.set(0f, top, PAGE_W, top + PAGE_H)
             c.drawRect(page.left - 2f, page.top - 1f, page.right + 2f, page.bottom + 4f, shadowPaint)
             c.drawRect(page, pagePaint)
-            drawPattern(c, page)
+            drawBackground(c, i, page, 0)
             val r = RectF(); pageRegion(i, r)
             for (it in items) {   // under the ink, so it can be written on
                 if (moving && selItems.any { x -> x === it }) continue
@@ -2172,7 +2220,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 if (i !in 0 until pages || pageCache[i] != null) continue
                 val w = ((PAGE_W + 80f) * s).toInt(); val h = ((PAGE_H + GAP) * s).toInt()
                 if (w.toLong() * h > 14_000_000L) return@Runnable
-                pageRegion(i, region); val sig = pageSig(region, false)
+                pageRegion(i, region); val sig = pageSig(i, region, false)
                 lastSig[i] = sig; sigChangedAt[i] = 0L
                 buildCache(i, sig, w, h); break
             }
@@ -2191,7 +2239,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 val top = pageTop(i)
                 if (top > visBottom || top + PAGE_H < visTop) continue
                 pageRegion(i, region)
-                val sig = pageSig(region, moving)
+                val sig = pageSig(i, region, moving)
                 if (sig != lastSig[i]) { lastSig[i] = sig; sigChangedAt[i] = now }
                 if (!drawCached(c, i, sig, now)) {
                     c.save(); c.concat(m); c.clipRect(region); drawPageContent(c, i, m, moving, visLeft, visRight); c.restore()
@@ -2231,6 +2279,30 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             c.restore()
             drawShapeUi(c)
             if (pageCacheOn) { removeCallbacks(prefetch); postDelayed(prefetch, 400) }
+        }
+
+        private val slidePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        private val slideWait = Paint().apply { color = 0xFFF1F3F6.toInt() }
+        private val slideEdge = Paint().apply { color = 0xFFD5DAE1.toInt(); strokeWidth = 1.2f }
+        private val slideRect = RectF(); private val below = RectF()
+
+        /**
+         * The page's background: its PDF page (fitted to the page width, at the top), with the paper pattern
+         * in the space left under it; or just the paper pattern. [thumbPx] > 0: a thumbnail of that width,
+         * rendered right away instead of in the background.
+         */
+        fun drawBackground(c: Canvas, i: Int, p: RectF, thumbPx: Int) {
+            val bg = pdfBg[i]
+            if (bg == null || bg.w <= 0f || bg.h <= 0f) { drawPattern(c, p); return }
+            val k = minOf(p.width() / bg.w, p.height() / bg.h)
+            val w = bg.w * k; val h = bg.h * k
+            slideRect.set(p.centerX() - w / 2, p.top, p.centerX() + w / 2, p.top + h)
+            val bmp = if (thumbPx > 0) pdf.renderSmall(bg, thumbPx) else pdf.get(bg, w * s)
+            if (bmp != null) c.drawBitmap(bmp, null, slideRect, slidePaint) else c.drawRect(slideRect, slideWait)
+            if (p.bottom - slideRect.bottom > RULE) {
+                c.drawLine(p.left, slideRect.bottom, p.right, slideRect.bottom, slideEdge)
+                below.set(p.left, slideRect.bottom, p.right, p.bottom); drawPattern(c, below)
+            }
         }
 
         fun drawPattern(c: Canvas, p: RectF) {
