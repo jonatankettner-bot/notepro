@@ -1787,6 +1787,54 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         layer.invalidate(); notifySelection()
     }
 
+    // ---- handwriting -> text (lessons round 8) ----
+    /** Selected handwriting (no highlighter, no shapes) in lines, top to bottom; strokes as x,y,t triples. */
+    fun selectionInkLines(): List<HandwritingReader.Line> {
+        val hw = selection.filter { !Families.isHighlighter(it.brush.family) && shapes[it] == null }
+        if (hw.isEmpty()) return emptyList()
+        // Lines: strokes whose vertical middle falls inside a line's band join it.
+        class L(var top: Float, var bottom: Float, val sts: MutableList<Stroke>)
+        val lines = ArrayList<L>()
+        for (st in hw.sortedBy { boundsOf(it).centerY() }) {
+            val b = boundsOf(st)
+            val l = lines.lastOrNull()
+            if (l != null && b.centerY() <= l.bottom + 0.15f * (l.bottom - l.top)) { l.sts += st; l.top = minOf(l.top, b.top); l.bottom = maxOf(l.bottom, b.bottom) }
+            else lines += L(b.top, b.bottom, mutableListOf(st))
+        }
+        val p = StrokeInput()
+        return lines.map { l ->
+            val ordered = l.sts.sortedBy { strokes.indexOf(it) }          // writing order
+            var t0 = 0L; val r = RectF(boundsOf(ordered[0]))
+            val list = ordered.map { st ->
+                r.union(boundsOf(st))
+                val n = st.inputs.size; val a = FloatArray(n * 3)
+                for (k in 0 until n) { st.inputs.populate(k, p); a[3 * k] = p.x; a[3 * k + 1] = p.y; a[3 * k + 2] = (t0 + p.elapsedTimeMillis).toFloat() }
+                t0 += (if (n > 0) { st.inputs.populate(n - 1, p); p.elapsedTimeMillis } else 0L) + 300L
+                a
+            }
+            HandwritingReader.Line(list, r.width(), r.height())
+        }
+    }
+
+    /** The selection's box in page units. */
+    fun selectionWorldBounds(): RectF = RectF(selBounds)
+
+    /** Colour most of the selected handwriting has. */
+    fun selectionInkColor(): Int = selection.filter { !Families.isHighlighter(it.brush.family) }
+        .groupingBy { it.brush.colorIntArgb }.eachCount().maxByOrNull { it.value }?.key ?: INK
+
+    /** Replaces the selected handwriting by [item] (one undo step); with [keepInk] the ink stays. */
+    fun replaceSelectionWithItem(item: PageItem, keepInk: Boolean) {
+        val hw = if (keepInk) emptyList() else selection.filter { !Families.isHighlighter(it.brush.family) && shapes[it] == null }
+        val removed = hw.mapNotNull { st -> strokes.indexOf(st).takeIf { it >= 0 }?.let { st to it } }.sortedBy { it.second }
+        for (r in removed.asReversed()) strokes.removeAt(r.second)
+        val before = snapshotItems()
+        items.add(item); growPagesForRect(item.bounds())
+        push(Act.Group(listOf(Act.Edit(removed, emptyList()), Act.Items(before, snapshotItems()))))
+        selection.clear(); selItems.clear(); selBounds.setEmpty(); notifySelection()
+        selItem = item; notifyItem(); layer.invalidate()
+    }
+
     /** Pen width of the selected ink (highlighter strokes too), in page units. */
     fun resizeSelectionWidth(size: Float) = replaceSelection({ st -> transformed(st, 0f, 0f, 1f, 0f, 0f, size = size) })
 

@@ -144,6 +144,12 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   `ItemType.MATH` (LaTeX in `text`, drawn by `MathArt` with JLaTeXMath `ru.noties:jlatexmath-android`) — insert
   menu "נוסחה / כימיה", live preview + quick buttons. `Chem.kt` = our own mhchem-like `\ce{}` (H2O, SO4^2-,
   [Co(NH3)6]^3+, 2H2 + O2 -> 2H2O, <=>, ->[Δ], (aq), hydrates) plus typed Greek → LaTeX; tested in ChemTest.
+  Handwriting → text (lessons round 8, `Recognize.kt` `HandwritingReader`): Google ML Kit digital ink
+  (`com.google.mlkit:digital-ink-recognition`), Hebrew by default (prefs `hw.lang`, he / en). The model downloads
+  once (needs internet), then works offline. Lasso → עוד → "המרת כתב יד לטקסט…": the selection is split into
+  lines (`selectionInkLines`), each read on its own, and a dialog shows the reading (alternatives for one line,
+  editable) BEFORE anything changes: החלפה (ink → text box in the ink's colour and about its size) or
+  הוספה מתחת (keeps the ink). One undo step (`replaceSelectionWithItem`).
 - `Items.kt` — page items under the ink: pictures (gallery / camera, copied into notes/<id>/media/,
   ≤2048 px, EXIF-upright), stickers (emoji in 4 topics, drawn as bitmaps) and sticky notes (coloured card
   with text). Saved in notes/<id>/items.json. On the canvas (NoteCanvasView "page items"): a finger tap

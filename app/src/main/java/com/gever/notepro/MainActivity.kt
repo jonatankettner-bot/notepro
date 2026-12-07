@@ -173,6 +173,7 @@ class MainActivity : Activity() {
                 MenuItem("הבאה לחזית", separatorBefore = true) { canvas.orderSelection(true) },
                 MenuItem("שליחה לרקע") { canvas.orderSelection(false) },
                 MenuItem("שמירה כמדבקה", separatorBefore = true) { saveSelectionAsSticker() },
+                MenuItem("המרת כתב יד לטקסט…") { convertSelectionToText() },
             )) })
             selMenu.addView(selBtn("מחיקה") { canvas.deleteSelection() })
         }
@@ -705,6 +706,68 @@ class MainActivity : Activity() {
     }
 
     /** Colour grid for recolouring the lasso selection. */
+    // ================= handwriting -> text (lessons round 8) =================
+    /** Reads the selected handwriting (Hebrew by default), shows what it read, and only then replaces / adds. */
+    private fun convertSelectionToText() {
+        val lines = canvas.selectionInkLines()
+        if (lines.isEmpty()) { Toast.makeText(this, "בבחירה אין כתב יד", Toast.LENGTH_SHORT).show(); return }
+        val bounds = canvas.selectionWorldBounds(); val color = canvas.selectionInkColor()
+        val lang = prefs.str("hw.lang", "he")
+        val wait = android.app.AlertDialog.Builder(this).setMessage("קורא את כתב היד…").setCancelable(true).show()
+        fun run() {
+            HandwritingReader.recognize(lang, lines) { res, err ->
+                wait.dismiss()
+                if (res == null) { Toast.makeText(this, err ?: "הזיהוי נכשל", Toast.LENGTH_LONG).show(); return@recognize }
+                showRecognized(res, lang, bounds, color, lines.size)
+            }
+        }
+        HandwritingReader.isDownloaded(lang) { ok ->
+            if (ok) run()
+            else {
+                wait.setMessage(if (lang == "he") "מוריד את מודל זיהוי כתב היד בעברית (פעם אחת, צריך אינטרנט)…" else "Downloading the English handwriting model (once)…")
+                HandwritingReader.download(lang) { e -> if (e != null) { wait.dismiss(); Toast.makeText(this, e, Toast.LENGTH_LONG).show() } else run() }
+            }
+        }
+    }
+
+    private fun showRecognized(res: List<List<String>>, lang: String, bounds: android.graphics.RectF, color: Int, nLines: Int) {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val langs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        lateinit var dlg: android.app.AlertDialog
+        for ((tag, label) in listOf("he" to "עברית", "en" to "English")) langs.addView(chip(label, tag == lang) {
+            if (tag != lang) { prefs.putStr("hw.lang", tag); dlg.dismiss(); convertSelectionToText() }
+        })
+        col.addView(langs)
+        val input = android.widget.EditText(this).apply {
+            setText(res.joinToString("\n") { it.firstOrNull() ?: "" }); textDirection = View.TEXT_DIRECTION_FIRST_STRONG_RTL
+            minLines = 2; gravity = Gravity.TOP or Gravity.START
+        }
+        if (res.size == 1 && res[0].size > 1) {      // one line: the other readings as chips
+            col.addView(TextView(this).apply { text = "אפשרויות נוספות:"; textSize = 12f; setTextColor(SUB) }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+            val alts = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in res[0]) alts.addView(chip(c, false) { input.setText(c); input.setSelection(c.length) })
+            col.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(alts) })
+        }
+        col.addView(TextView(this).apply { text = "אפשר לתקן לפני ההחלפה:"; textSize = 12f; setTextColor(SUB) }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
+        col.addView(input)
+        fun place(keepInk: Boolean) {
+            val t = input.text.toString().trim(); if (t.isEmpty()) return
+            // Keep the handwriting's size and colour: the paragraph style closest to its letter height.
+            val target = bounds.height() / nLines * 0.6f
+            val style = TEXT_STYLES.indices.minByOrNull { kotlin.math.abs(TEXT_STYLES[it].second - target) } ?: 3
+            val w = maxOf(bounds.width() + 20f, 180f)
+            val h = TextArt.height(t, style, w)
+            val top = if (keepInk) bounds.bottom + 12f else bounds.top
+            val item = PageItem(java.util.UUID.randomUUID().toString(), ItemType.TEXT, bounds.left + w / 2, top + h / 2, w, h, text = t, color = color).also { it.style = style }
+            canvas.replaceSelectionWithItem(item, keepInk)
+        }
+        dlg = android.app.AlertDialog.Builder(this).setTitle("כתב יד → טקסט").setView(col)
+            .setPositiveButton("החלפה") { _, _ -> place(false) }
+            .setNeutralButton("הוספה מתחת") { _, _ -> place(true) }
+            .setNegativeButton("ביטול", null).create()
+        dlg.show()
+    }
+
     private fun saveSelectionAsSticker() {
         val bmp = canvas.selectionBitmap() ?: return
         MyStickers.save(this, bmp)
