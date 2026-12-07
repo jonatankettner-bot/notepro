@@ -194,3 +194,5 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   handwriting line), own design.
 - Round 2 plan and order: docs/design-research.md → "Round 2 build plan".
 - `Updater.kt` — GitHub release check + PackageInstaller update flow.
+- Owner's lessons from real note-taking (Hebrew: priorities, shape-recognition bugs, chemistry tools wish list,
+  performance target 0% janky frames): docs/lessons-he.md. Read it before planning the next feature.
