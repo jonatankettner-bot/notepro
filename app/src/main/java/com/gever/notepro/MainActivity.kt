@@ -152,74 +152,71 @@ class MainActivity : Activity() {
         overlay.addView(diag, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.LEFT).apply { setMargins(dp(12), dp(12), dp(12), dp(12)) })
         setContentView(root)
 
-        // Floating menu above a lasso selection.
-        val selMenu = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_RTL
-            background = card(); elevation = 8 * d; setPadding(dp(6), dp(2), dp(6), dp(2)); visibility = View.GONE
-        }
-        fun selBtn(label: String, onClick: (View) -> Unit) = TextView(this).apply {
-            text = label; textSize = 14f; setTextColor(INK); setPadding(dp(14), dp(10), dp(14), dp(10))
-            setOnClickListener { onClick(it) }
-        }
-        // Selection menu (lessons round 4): style, duplicate, group, lock, more (mirror copy, order, save as sticker), delete.
-        fun buildSelMenu() {
-            selMenu.removeAllViews()
-            selMenu.addView(selBtn("סגנון") { showRecolor(it) })
-            selMenu.addView(selBtn("שכפול") { canvas.duplicateSelection() })
-            if (canvas.selectionCount > 1)
-                selMenu.addView(if (canvas.selectionGrouped) selBtn("פירוק קבוצה") { canvas.groupSelection(false) }
-                                else selBtn("קבוצה") { canvas.groupSelection(true) })
-            selMenu.addView(if (canvas.selectionLocked) selBtn("🔓 שחרור") { canvas.setSelectionLocked(false) }
-                            else selBtn("🔒 נעילה") { canvas.setSelectionLocked(true) })
-            selMenu.addView(selBtn("עוד ▾") { v -> showMenu(v, listOf(
-                MenuItem("עותק במראה (ימין↔שמאל)") { canvas.mirrorSelection(true) },
-                MenuItem("עותק במראה (למעלה↕למטה)") { canvas.mirrorSelection(false) },
-                MenuItem("הבאה לחזית", separatorBefore = true) { canvas.orderSelection(true) },
-                MenuItem("שליחה לרקע") { canvas.orderSelection(false) },
-                MenuItem("שמירה כמדבקה", separatorBefore = true) { saveSelectionAsSticker() },
-                MenuItem("המרת כתב יד לטקסט…") { convertSelectionToText() },
-            )) })
-            selMenu.addView(selBtn("מחיקה") { canvas.deleteSelection() })
-        }
-        root.addView(selMenu, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT))
-        canvas.onLockedTouch = { Toast.makeText(this, "הבחירה נעולה. \"שחרור\" בתפריט מאפשר להזיז אותה.", Toast.LENGTH_SHORT).show() }
+        // Selection menu (owner, 2026-12-08: a column beside the selection like Notability's, with "עוד" flyout).
+        val side = SideMenu(this, root) { barBottom().toInt() }
+        fun orderRows() = listOf(
+            SideRow(Glyph.FRONT, "הבאה לחזית") { canvas.orderTargets(NoteCanvasView.Order.FRONT) },
+            SideRow(Glyph.BACK, "שליחה לרקע") { canvas.orderTargets(NoteCanvasView.Order.BACK) },
+            SideRow(Glyph.FORWARD, "שכבה אחת קדימה") { canvas.orderTargets(NoteCanvasView.Order.FORWARD) },
+            SideRow(Glyph.BACKWARD, "שכבה אחת אחורה") { canvas.orderTargets(NoteCanvasView.Order.BACKWARD) },
+        )
+        fun commonRows(): List<SideRow> = listOf(
+            SideRow(Glyph.COPY, "העתקה") { if (canvas.copySelection()) Toast.makeText(this, "הועתק. לחיצה ארוכה באצבע על הדף ← הדבקה", Toast.LENGTH_SHORT).show() },
+            SideRow(Glyph.CUT, "גזירה") { canvas.cutSelection() },
+            SideRow(Glyph.DUPLICATE, "שכפול") { if (canvas.hasSelection) canvas.duplicateSelection() else canvas.duplicateSelectedItem() },
+            if (canvas.targetLocked) SideRow(Glyph.UNLOCK, "שחרור נעילה") { canvas.setTargetLocked(false) }
+            else SideRow(Glyph.LOCK, "נעילה") { canvas.setTargetLocked(true) },
+            SideRow(Glyph.DESELECT, "ביטול בחירה") { canvas.deselectAll() },
+            SideRow(Glyph.DELETE, "מחיקה", danger = true) { if (canvas.hasSelection) canvas.deleteSelection() else canvas.deleteSelectedItem() },
+        )
+        canvas.onLockedTouch = { Toast.makeText(this, "הבחירה נעולה. \"שחרור נעילה\" בתפריט מאפשר להזיז אותה.", Toast.LENGTH_SHORT).show() }
         canvas.onSelectionChanged = { r ->
-            if (r == null) selMenu.visibility = View.GONE
+            if (r == null) { if (canvas.selItem == null) side.hide() }
             else {
-                buildSelMenu()
-                selMenu.visibility = View.VISIBLE
-                selMenu.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-                val w = selMenu.measuredWidth; val h = selMenu.measuredHeight
-                selMenu.translationX = (r.centerX() - w / 2f).coerceIn(dp(8).toFloat(), (root.width - w - dp(8)).toFloat().coerceAtLeast(0f))
-                val above = r.top - h - dp(16)
-                selMenu.translationY = if (above > barBottom()) above else (r.bottom + dp(16)).coerceAtMost((root.height - h - dp(8)).toFloat())
+                val rows = ArrayList<SideRow>()
+                rows += SideRow(Glyph.STYLE, "סגנון") { showRecolor(it) }
+                rows += commonRows()
+                if (canvas.selectionCount > 1) rows.add(4,
+                    if (canvas.selectionGrouped) SideRow(Glyph.UNGROUP, "פירוק קבוצה") { canvas.groupSelection(false) }
+                    else SideRow(Glyph.GROUP, "קבוצה") { canvas.groupSelection(true) })
+                rows += SideRow(null, "עוד", sub = listOf(
+                    SideRow(Glyph.STICKER, "שמירה כמדבקה") { saveSelectionAsSticker() },
+                    SideRow(Glyph.MIRROR_H, "עותק במראה ↔") { canvas.mirrorSelection(true) },
+                    SideRow(Glyph.MIRROR_V, "עותק במראה ↕") { canvas.mirrorSelection(false) },
+                ) + orderRows() + SideRow(Glyph.TEXT, "המרת כתב יד לטקסט…") { convertSelectionToText() })
+                side.show(r, rows)
             }
         }
 
-        // Floating menu above a selected picture / sticker / sticky note.
-        val itemMenu = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_RTL
-            background = card(); elevation = 8 * d; setPadding(dp(6), dp(2), dp(6), dp(2)); visibility = View.GONE
-        }
-        root.addView(itemMenu, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT))
+        // The same menu for one selected picture / sticker / sticky note / text box / formula.
         canvas.onItemSelected = { item, r ->
-            if (item == null || r == null) itemMenu.visibility = View.GONE
+            if (item == null || r == null) { if (!canvas.hasSelection) side.hide() }
             else {
-                itemMenu.removeAllViews()
-                if (item.type == ItemType.NOTE) {
-                    if (item.text.isNotEmpty()) itemMenu.addView(selBtn("עריכה") { editNote(item) })   // old notes with typed text
-                    itemMenu.addView(selBtn("צבע ותבנית") { notePanel(it, item) })
+                val rows = ArrayList<SideRow>()
+                when (item.type) {
+                    ItemType.NOTE -> {
+                        rows += SideRow(Glyph.STYLE, "צבע ותבנית") { notePanel(it, item) }
+                        if (item.text.isNotEmpty()) rows += SideRow(Glyph.EDIT, "עריכת טקסט") { editNote(item) }   // old notes with typed text
+                    }
+                    ItemType.TEXT -> rows += SideRow(Glyph.EDIT, "עריכה") { editText(item, isNew = false) }
+                    ItemType.MATH -> rows += SideRow(Glyph.EDIT, "עריכה") { mathDialog(item) }
+                    else -> Unit
                 }
-                if (item.type == ItemType.TEXT) itemMenu.addView(selBtn("עריכה") { editText(item, isNew = false) })
-                if (item.type == ItemType.MATH) itemMenu.addView(selBtn("עריכה") { mathDialog(item) })
-                itemMenu.addView(selBtn("שכפול") { canvas.duplicateSelectedItem() })
-                itemMenu.addView(selBtn("מחיקה") { canvas.deleteSelectedItem() })
-                itemMenu.visibility = View.VISIBLE
-                itemMenu.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-                val w = itemMenu.measuredWidth; val h = itemMenu.measuredHeight
-                itemMenu.translationX = (r.centerX() - w / 2f).coerceIn(dp(8).toFloat(), (root.width - w - dp(8)).toFloat().coerceAtLeast(0f))
-                val above = r.top - h - dp(16)
-                itemMenu.translationY = if (above > barBottom()) above else (r.bottom + dp(60)).coerceAtMost((root.height - h - dp(8)).toFloat())
+                rows += commonRows()
+                rows += SideRow(null, "עוד", sub = orderRows())
+                side.show(r, rows)
+            }
+        }
+
+        // A finger resting on the page: paste what was copied, there.
+        canvas.onLongPressAt = { x, y ->
+            if (canvas.canPaste) {
+                val a = View(this)
+                root.addView(a, FrameLayout.LayoutParams(1, 1, Gravity.TOP or Gravity.LEFT).apply { leftMargin = x.toInt(); topMargin = y.toInt() })
+                a.post {
+                    showMenu(a, listOf(MenuItem("הדבקה") { canvas.paste(x, y) }), minWidthDp = 140)
+                    a.postDelayed({ root.removeView(a) }, 400)
+                }
             }
         }
 
@@ -860,6 +857,7 @@ class MainActivity : Activity() {
             MenuItem("תיבת טקסט") { addTextBox() },
             MenuItem("נוסחה / כימיה (LaTeX)…") { mathDialog(null) },
             MenuItem("PDF / מצגת הרצאה…", separatorBefore = true) { pickPdf() },
+            MenuItem("הדבקה", enabled = canvas.canPaste, separatorBefore = true) { canvas.paste() },
         ), minWidthDp = 200)
     }
 

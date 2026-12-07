@@ -139,8 +139,15 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   routes become elbows) inside the same undo step; while a handle is dragged they follow live
   (`dragConnBefore`). A line end dropped on a shape attaches to it (`attachEnds`), dragged off comes loose.
   Duplicating gives the copies new ids and re-links copied connectors.
-  Selection menu (lessons round 4): סגנון (width + colour), שכפול, קבוצה / פירוק קבוצה, נעילה / שחרור,
-  עוד ▾ (mirror copy ↔ / ↕, front / back, save as sticker), מחיקה. Groups and locks of strokes live in
+  Selection menu (owner, 2026-12-08, layout like Notability's; `SideMenu.kt`): a column of icon + label rows
+  beside the selection (left side first), icons drawn in code (`GlyphDrawable`, own line drawings). Lasso:
+  סגנון, העתקה, גזירה, שכפול, (קבוצה), נעילה, ביטול בחירה, מחיקה, עוד ‹ = flyout (save as sticker, mirror copy
+  ↔ / ↕, front / back / one layer forward / backward, handwriting → text). One selected item (note, picture,
+  sticker, text, formula) gets the same menu (style / edit first, order in עוד). NoteCanvasView acts on
+  `targetStrokes` / `targetItems` (lasso selection, else the item; a sticky note with its ink). Layer steps
+  (`orderTargets`) move past the next OVERLAPPING thing; ink and items keep separate orders (`Act.Order`).
+  Clipboard (`clipboard`, app-wide, so it pastes into another note; pictures' files are copied over):
+  paste = finger long-press on the page → "הדבקה" there, or insert menu → הדבקה (middle of the screen). Groups and locks of strokes live in
   `strokeGroup` / `lockedStrokes` and are saved as `{"t":"meta","i":…,"g":…,"lock":true}` rows in shapes.json;
   items carry `group` / `locked` / `flip`. The lasso picks whole groups (`expandGroups`); locked things can't be
   moved or erased. Saved stickers: `MyStickers` (filesDir/stickers/*.png).

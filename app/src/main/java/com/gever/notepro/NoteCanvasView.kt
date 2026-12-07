@@ -100,6 +100,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     var onPageChanged: ((Int, Int) -> Unit)? = null
     /** Called when an eraser stroke ends; true if it came from the eraser tool (not the pen button). */
     var onEraseEnded: ((Boolean) -> Unit)? = null
+    /** A finger rested on the page (screen point): offers "paste". */
+    var onLongPressAt: ((Float, Float) -> Unit)? = null
 
     // ---- document ----
     private val strokes = mutableListOf<Stroke>()
@@ -120,6 +122,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                    val bgBefore: Map<Int, PdfBg>? = null, val bgAfter: Map<Int, PdfBg>? = null) : Act()
         /** A change to the page items (pictures, stickers, notes): the whole list before and after. */
         class Items(val before: List<PageItem>, val after: List<PageItem>) : Act()
+        /** The drawing order of the strokes changed (layer order): the whole list before and after. */
+        class Order(val before: List<Stroke>, val after: List<Stroke>) : Act()
         /** Several changes made by one action (e.g. moving a lasso selection of ink and pictures). */
         class Group(val acts: List<Act>) : Act()
     }
@@ -531,6 +535,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     }
     private val gestureDetector = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
+        override fun onLongPress(e: MotionEvent) { if (!scaleDetector.isInProgress) onLongPressAt?.invoke(e.x, e.y) }
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             tx -= dx; ty -= dy; clampAndApply(); return true
         }
@@ -893,6 +898,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 if (a.pagesBefore > 0) clampAndApply()
             }
             is Act.Items -> { items.clear(); items.addAll(a.before.map { it.copy() }) }
+            is Act.Order -> { strokes.clear(); strokes.addAll(a.before) }
             is Act.Group -> for (x in a.acts.asReversed()) undoAct(x)
         }
     }
@@ -909,6 +915,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 if (a.pagesAfter > 0) clampAndApply()
             }
             is Act.Items -> { items.clear(); items.addAll(a.after.map { it.copy() }) }
+            is Act.Order -> { strokes.clear(); strokes.addAll(a.after) }
             is Act.Group -> for (x in a.acts) redoAct(x)
         }
     }
@@ -1929,21 +1936,127 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         updateSelBounds(); layer.invalidate(); notifySelection()
     }
 
-    /** Brings the selection in front of everything else (or sends it behind). */
-    fun orderSelection(front: Boolean) {
-        if (selEmpty()) return
-        val sel: Set<Stroke> = java.util.Collections.newSetFromMap(IdentityHashMap<Stroke, Boolean>()).apply { addAll(selection) }
-        // Moving = removing some strokes and adding the same strokes again at the end.
-        val moving = strokes.withIndex().filter { (it.value in sel) == front }.map { it.value to it.index }
-        for (r in moving.asReversed()) strokes.removeAt(r.second)
-        strokes.addAll(moving.map { it.first })
-        val itemsBefore = if (selItems.isNotEmpty()) snapshotItems() else null
-        if (selItems.isNotEmpty()) {
-            val (selected, rest) = items.partition { x -> selItems.any { it === x } }
-            items.clear(); if (front) { items.addAll(rest); items.addAll(selected) } else { items.addAll(selected); items.addAll(rest) }
+    // ---- selection menu actions (owner, 2026-12-08: Notability-like side menu) ----
+    /** What the menu acts on: the lasso selection, or else the one selected item (a sticky note with its ink). */
+    private fun targetStrokes(): List<Stroke> =
+        if (!selEmpty()) selection.toList() else selItem?.let { if (it.type == ItemType.NOTE) inkOnNote(it) else null } ?: emptyList()
+    private fun targetItems(): List<PageItem> = if (!selEmpty()) selItems.toList() else listOfNotNull(selItem)
+    private fun targetBounds(sts: List<Stroke>, its: List<PageItem>): RectF? {
+        var b: RectF? = null
+        for (st in sts) { val r = boundsOf(st); if (b == null) b = RectF(r) else b.union(r) }
+        for (it in its) { val r = it.bounds(); if (b == null) b = RectF(r) else b.union(r) }
+        return b
+    }
+
+    /** The lasso selection or the selected item is locked. */
+    val targetLocked get() = if (!selEmpty()) selectionLocked else selItem?.locked == true
+
+    fun setTargetLocked(lock: Boolean) {
+        if (!selEmpty()) { setSelectionLocked(lock); return }
+        changeSelectedItem { it.locked = lock }
+    }
+
+    /** Drops the lasso selection and the selected item. */
+    fun deselectAll() { clearSelection(); deselectItem() }
+
+    enum class Order { FRONT, BACK, FORWARD, BACKWARD }
+
+    /**
+     * Layer order. Front / back: in front of / behind everything. Forward / backward: one step, past the next
+     * thing that overlaps it (a step past something elsewhere on the page would change nothing you can see).
+     * Ink and items each keep their own order (items always lie under the ink).
+     */
+    fun orderTargets(o: Order) {
+        val sts = targetStrokes(); val its = targetItems()
+        val tb = targetBounds(sts, its) ?: return
+        val newStrokes = reorder(strokes, { st -> sts.any { it === st } }, { RectF.intersects(boundsOf(it), tb) }, o)
+        val newItems = reorder(items, { x -> its.any { it === x } }, { RectF.intersects(it.bounds(), tb) }, o)
+        if (newStrokes == null && newItems == null) return
+        val acts = ArrayList<Act>()
+        if (newStrokes != null) { acts += Act.Order(strokes.toList(), newStrokes); strokes.clear(); strokes.addAll(newStrokes) }
+        if (newItems != null) { val before = snapshotItems(); items.clear(); items.addAll(newItems); acts += Act.Items(before, snapshotItems()) }
+        push(if (acts.size == 1) acts[0] else Act.Group(acts))
+        layer.invalidate(); notifySelection(); notifyItem()
+    }
+
+    /** [list] with the chosen elements moved as [o] says, or null when nothing would change. */
+    private fun <T> reorder(list: List<T>, chosen: (T) -> Boolean, overlaps: (T) -> Boolean, o: Order): List<T>? {
+        val sel = list.filter(chosen); if (sel.isEmpty()) return null
+        val rest = list.filterNot(chosen)
+        val at = when (o) {
+            Order.FRONT -> rest.size
+            Order.BACK -> 0
+            Order.FORWARD -> {
+                val lo = list.indexOfFirst(chosen)
+                val j = (lo + 1 until list.size).firstOrNull { !chosen(list[it]) && overlaps(list[it]) } ?: return null
+                rest.indexOfFirst { it === list[j] } + 1
+            }
+            Order.BACKWARD -> {
+                val hi = list.indexOfLast(chosen)
+                val j = (hi - 1 downTo 0).firstOrNull { !chosen(list[it]) && overlaps(list[it]) } ?: return null
+                rest.indexOfFirst { it === list[j] }
+            }
         }
-        pushWithItems(Act.Edit(moving, moving.map { it.first }), itemsBefore)
-        layer.invalidate(); notifySelection()
+        val out = ArrayList<T>(rest); out.addAll(at, sel)
+        return if (out.indices.all { out[it] === list[it] }) null else out
+    }
+
+    // ---- clipboard: copy / cut / paste, also between notes ----
+    val canPaste get() = clipboard != null
+
+    /** Copies what the menu acts on. False when there is nothing. */
+    fun copySelection(): Boolean {
+        val sts = targetStrokes(); val its = targetItems()
+        val b = targetBounds(sts, its) ?: return false
+        val ordered = strokes.filter { st -> sts.any { it === st } }           // keep the drawing order
+        clipboard = Clip(ordered,
+            ordered.withIndex().mapNotNull { (k, st) -> shapes[st]?.let { k to it.copy() } }.toMap(),
+            ordered.withIndex().mapNotNull { (k, st) -> strokeGroup[st]?.let { k to it } }.toMap(),
+            its.map { it.copy() }, mediaDir, b)
+        return true
+    }
+
+    /** Copy, then delete. False (nothing cut) when it is locked. */
+    fun cutSelection(): Boolean {
+        if (targetLocked) { onLockedTouch?.invoke(); return false }
+        if (!copySelection()) return false
+        if (!selEmpty()) deleteSelection() else deleteSelectedItem()
+        return true
+    }
+
+    /** Pastes the clipboard centred on the screen point (sx, sy), or the middle of the screen; it stays selected. */
+    fun paste(sx: Float = Float.NaN, sy: Float = Float.NaN) {
+        val c = clipboard ?: return
+        exitEdit(); deselectItem(); clearSelection()
+        val t = if (sx.isNaN()) visibleCenter() else toWorld(sx, sy)
+        val hw = c.bounds.width() / 2
+        val px = if (hw * 2 >= PAGE_W) PAGE_W / 2 else t[0].coerceIn(hw + 10f, PAGE_W - hw - 10f)   // stays on the page
+        val dx = px - c.bounds.centerX(); val dy = maxOf(t[1], c.bounds.height() / 2 + GAP) - c.bounds.centerY()
+        val idMap = HashMap<Long, Long>(); val gMap = HashMap<Long, Long>()
+        val copies = c.strokes.mapIndexed { k, st ->
+            transformed(st, 0f, 0f, 1f, dx, dy).also { n ->
+                c.shapes[k]?.let { shapes[n] = it.copy().apply { translate(dx, dy); val nid = Shape.newId(); idMap[id] = nid; id = nid } }
+                c.groups[k]?.let { strokeGroup[n] = gMap.getOrPut(it) { Shape.newId() } }
+            }
+        }
+        for (n in copies) (shapes[n] as? LineShape)?.let { l -> l.fromId = idMap[l.fromId] ?: 0L; l.toId = idMap[l.toId] ?: 0L }
+        strokes.addAll(copies); growPagesFor(copies)
+        val itemsBefore = if (c.items.isNotEmpty()) snapshotItems() else null
+        val itemCopies = c.items.map { it.copy(java.util.UUID.randomUUID().toString()).apply {
+            cx += dx; cy += dy; locked = false; if (group != 0L) group = gMap.getOrPut(group) { Shape.newId() } } }
+        for (it in itemCopies) if (it.file.isNotEmpty()) copyMediaIn(c.media, it.file)
+        items.addAll(itemCopies); for (it in itemCopies) growPagesForRect(it.bounds())
+        pushWithItems(Act.Edit(emptyList(), copies), itemsBefore)
+        selection.addAll(copies); selItems.addAll(itemCopies); updateSelBounds()
+        bringIntoView(selBounds); layer.invalidate(); notifySelection()
+    }
+
+    /** A picture copied from another note: its file is copied into this note's media folder. */
+    private fun copyMediaIn(from: java.io.File?, name: String) {
+        val dir = mediaDir ?: return
+        if (from == null || from == dir) return
+        val src = java.io.File(from, name); val dst = java.io.File(dir, name)
+        if (src.exists() && !dst.exists()) runCatching { src.copyTo(dst) }
     }
 
     // ---- handwriting -> text (lessons round 8) ----
@@ -2412,3 +2525,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         }
     }
 }
+
+/** Copied ink and items (app-wide, so they can be pasted into another note). Shapes / groups keyed by stroke index. */
+private class Clip(val strokes: List<Stroke>, val shapes: Map<Int, Shape>, val groups: Map<Int, Long>,
+                   val items: List<PageItem>, val media: java.io.File?, val bounds: RectF)
+private var clipboard: Clip? = null
