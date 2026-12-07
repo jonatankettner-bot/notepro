@@ -79,8 +79,7 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   to `Prefs`). Optional docked toolbar (`Prefs.dockedToolbar`): a white strip behind pill + title. Autosaves
   3 s after the last change, plus on onPause.
 - Toolbar (MainActivity, "floating toolbar (two rows)"): row 1 = pen, fountain pen, pencil, highlighter,
-  eraser, lasso, insert, shapes, sticky note | text, collapse chevron (insert/shapes/sticky/text only show
-  "coming soon" for now). Row 2 = the tool's options: colour slots (tap selected = colour popover,
+  eraser, lasso, insert, shapes, sticky note | text, collapse chevron. Row 2 = the tool's options: colour slots (tap selected = colour popover,
   long-press = change/remove, + adds up to 6) | 3 width presets (tap selected = width slider) | pen style.
   Per-tool colours/widths live in `InkSettings.kt` and are saved in Prefs (keys `pen.*`, `fountain.*`,
   `pencil.*`, `hl.*`, `pen.type`, `pen.effect`, `pen.stab`, `tool`, `recentColors`).
@@ -140,6 +139,11 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   (prefs `stk.fav`), recent (`stk.recent`), mine ("file:<name>", copied into the note's media as a picture),
   topics; it stays open after a tap; long press = multi-select (add all, ☆ favourites, delete mine). Every
   sticker gets its own `freeSpot`, so several never pile up.
+  Text boxes and formulas (lessons round 7): `ItemType.TEXT` (paragraph `style` from `TEXT_STYLES`, colour,
+  drawn by `TextArt` with FIRSTSTRONG_RTL, height follows the text) — toolbar "טקסט" or insert menu;
+  `ItemType.MATH` (LaTeX in `text`, drawn by `MathArt` with JLaTeXMath `ru.noties:jlatexmath-android`) — insert
+  menu "נוסחה / כימיה", live preview + quick buttons. `Chem.kt` = our own mhchem-like `\ce{}` (H2O, SO4^2-,
+  [Co(NH3)6]^3+, 2H2 + O2 -> 2H2O, <=>, ->[Δ], (aq), hydrates) plus typed Greek → LaTeX; tested in ChemTest.
 - `Items.kt` — page items under the ink: pictures (gallery / camera, copied into notes/<id>/media/,
   ≤2048 px, EXIF-upright), stickers (emoji in 4 topics, drawn as bitmaps) and sticky notes (coloured card
   with text). Saved in notes/<id>/items.json. On the canvas (NoteCanvasView "page items"): a finger tap

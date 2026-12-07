@@ -58,5 +58,6 @@ dependencies {
     implementation("androidx.ink:ink-strokes:$ink")
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.input:input-motionprediction:1.0.0")
+    implementation("ru.noties:jlatexmath-android:0.2.0")
     testImplementation("junit:junit:4.13.2")
 }

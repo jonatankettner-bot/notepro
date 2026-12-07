@@ -205,6 +205,8 @@ class MainActivity : Activity() {
                     itemMenu.addView(selBtn("עריכה") { editNote(item) })
                     itemMenu.addView(selBtn("צבע") { noteColors(it) })
                 }
+                if (item.type == ItemType.TEXT) itemMenu.addView(selBtn("עריכה") { editText(item, isNew = false) })
+                if (item.type == ItemType.MATH) itemMenu.addView(selBtn("עריכה") { mathDialog(item) })
                 itemMenu.addView(selBtn("שכפול") { canvas.duplicateSelectedItem() })
                 itemMenu.addView(selBtn("מחיקה") { canvas.deleteSelectedItem() })
                 itemMenu.visibility = View.VISIBLE
@@ -466,6 +468,7 @@ class MainActivity : Activity() {
                 Btn.INSERT -> insertMenu(v)
                 Btn.SHAPES -> shapesPopover(v)
                 Btn.STICKY -> addStickyNote()
+                Btn.TEXT -> addTextBox()
                 else -> Toast.makeText(this, "${b.label}: הכלי הזה עוד לא מוכן, הוא יגיע באחד השלבים הבאים", Toast.LENGTH_SHORT).show()
             }
             return
@@ -758,6 +761,8 @@ class MainActivity : Activity() {
             MenuItem("צילום תמונה") { takePhoto() },
             MenuItem("מדבקה…") { stickerPicker(anchor) },
             MenuItem("פתק דביק") { addStickyNote() },
+            MenuItem("תיבת טקסט") { addTextBox() },
+            MenuItem("נוסחה / כימיה (LaTeX)…") { mathDialog(null) },
         ), minWidthDp = 200)
     }
 
@@ -913,6 +918,120 @@ class MainActivity : Activity() {
         col.addView(gridScroll, LinearLayout.LayoutParams(dp(72 * 5), dp(300)))
         col.addView(bar, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
         showPopover(anchor, col)
+    }
+
+    // ================= text boxes and formulas (lessons round 7) =================
+    private val TEXT_COLORS = intArrayOf(INK, 0xFF1E63D6.toInt(), 0xFFE53935.toInt(), 0xFF2E7D32.toInt(), 0xFF7B3FC4.toInt(), 0xFFF57C00.toInt())
+
+    private fun colorRow(cur: Int, onPick: (Int) -> Unit): LinearLayout {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun build(sel: Int) {
+            row.removeAllViews()
+            for (c in TEXT_COLORS) row.addView(SwatchView(this, c, c == sel, chevron = false, radiusDp = 12f).apply {
+                setOnClickListener { onPick(c); build(c) }
+            }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        }
+        build(cur)
+        return row
+    }
+
+    private fun addTextBox() {
+        val w = 440f; val h = TextArt.height("", 3, w)
+        val c = canvas.freeSpot(w, h)
+        val item = PageItem(java.util.UUID.randomUUID().toString(), ItemType.TEXT, c[0], c[1], w, h, color = INK)
+        canvas.addItem(item)
+        editText(item, isNew = true)
+    }
+
+    /** Text box editor: the text, a paragraph style and a colour. Hebrew and English mix correctly (right-aligned). */
+    private fun editText(item: PageItem, isNew: Boolean) {
+        var style = item.style; var color = item.color
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val styles = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun buildStyles() {
+            styles.removeAllViews()
+            TEXT_STYLES.forEachIndexed { i, st -> styles.addView(chip(st.first, i == style) { style = i; buildStyles() }) }
+        }
+        buildStyles()
+        col.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(styles) })
+        col.addView(colorRow(color) { color = it }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+        val input = android.widget.EditText(this).apply {
+            setText(item.text); setSelection(text.length); textDirection = View.TEXT_DIRECTION_FIRST_STRONG_RTL
+            minLines = 3; gravity = Gravity.TOP or Gravity.START; hint = "כתוב כאן…"
+        }
+        col.addView(input, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        val dlg = android.app.AlertDialog.Builder(this).setTitle("טקסט").setView(col)
+            .setPositiveButton("שמירה") { _, _ ->
+                val t = input.text.toString()
+                if (t.isBlank() && isNew) { canvas.deleteSelectedItem(); return@setPositiveButton }
+                canvas.changeSelectedItem { it.text = t; it.style = style; it.color = color
+                    val nh = TextArt.height(t, style, it.w); it.cy += (nh - it.h) / 2; it.h = nh }
+            }
+            .setNegativeButton("ביטול") { _, _ -> if (isNew && item.text.isBlank()) canvas.deleteSelectedItem() }
+            .create()
+        dlg.setOnShowListener { input.requestFocus() }
+        dlg.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dlg.show()
+    }
+
+    /**
+     * Formula editor: LaTeX with a live preview, plus \ce{} for chemistry (our own, see Chem.kt) and quick
+     * buttons. [item] = the formula to change, or null for a new one.
+     */
+    private fun mathDialog(item: PageItem?) {
+        var color = item?.color ?: INK
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val preview = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; minimumHeight = dp(90) }
+        val err = TextView(this).apply { textSize = 12f; setTextColor(0xFFE53935.toInt()); visibility = View.GONE; text = "יש שגיאה בנוסחה" }
+        val input = android.widget.EditText(this).apply {
+            setText(item?.text ?: ""); textDirection = View.TEXT_DIRECTION_LTR; layoutDirection = View.LAYOUT_DIRECTION_LTR
+            hint = "\\ce{[Co(NH3)6]^3+}   או   \\frac{a}{b}"; minLines = 2; typeface = Typeface.MONOSPACE
+        }
+        fun update() {
+            val b = MathArt.bitmap(input.text.toString(), color)
+            preview.setImageBitmap(b); err.visibility = if (b == null && input.text.isNotBlank()) View.VISIBLE else View.GONE
+        }
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(e: android.text.Editable?) = update()
+            override fun beforeTextChanged(p0: CharSequence?, p1: Int, p2: Int, p3: Int) {}
+            override fun onTextChanged(p0: CharSequence?, p1: Int, p2: Int, p3: Int) {}
+        })
+        col.addView(preview, LinearLayout.LayoutParams(-1, dp(110)))
+        col.addView(err)
+        col.addView(input, LinearLayout.LayoutParams(-1, -2))
+        // Quick inserts: (label, text, cursor offset from the end)
+        val quick = listOf(Triple("כימיה \\ce", "\\ce{}", 1), Triple("שבר", "\\frac{}{}", 3), Triple("x²", "^{}", 1), Triple("x₂", "_{}", 1),
+            Triple("√", "\\sqrt{}", 1), Triple("⇌", " <=> ", 0), Triple("→", " -> ", 0), Triple("Δ", "\\Delta ", 0), Triple("α", "\\alpha ", 0),
+            Triple("μ", "\\mu ", 0), Triple("π", "\\pi ", 0), Triple("·", "\\cdot ", 0), Triple("±", "\\pm ", 0), Triple("∞", "\\infty ", 0))
+        val qrow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        for ((label, ins, back) in quick) qrow.addView(chip(label, false) {
+            val st = input.selectionStart.coerceAtLeast(0)
+            input.text.insert(st, ins); input.setSelection((st + ins.length - back).coerceIn(0, input.text.length))
+        })
+        col.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(qrow) },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        col.addView(colorRow(color) { color = it; update() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+        col.addView(TextView(this).apply {
+            text = "בכימיה: \\ce{2H2 + O2 -> 2H2O}, \\ce{SO4^2-}, \\ce{N2 + 3H2 <=> 2NH3}, \\ce{CaCO3 ->[Δ] CaO + CO2}"
+            textSize = 12f; setTextColor(SUB); textDirection = View.TEXT_DIRECTION_FIRST_STRONG_RTL
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        update()
+        android.app.AlertDialog.Builder(this).setTitle("נוסחה").setView(col)
+            .setPositiveButton(if (item == null) "הוספה" else "שמירה") { _, _ ->
+                val t = input.text.toString().trim()
+                val b = MathArt.bitmap(t, color)
+                if (t.isEmpty() || b == null) { if (t.isNotEmpty()) Toast.makeText(this, "יש שגיאה בנוסחה, לא נשמר", Toast.LENGTH_SHORT).show(); return@setPositiveButton }
+                val w = b.width * MathArt.UNIT; val h = b.height * MathArt.UNIT
+                if (item == null) {
+                    val c = canvas.freeSpot(w, h)
+                    canvas.addItem(PageItem(java.util.UUID.randomUUID().toString(), ItemType.MATH, c[0], c[1], w, h, text = t, color = color))
+                } else canvas.changeSelectedItem {
+                    // Keep the scale the user gave it (it may have been resized): new size = old scale x new picture.
+                    val old = MathArt.bitmap(it.text, it.color); val k = if (old != null) it.w / old.width else MathArt.UNIT
+                    it.text = t; it.color = color; it.w = b.width * k; it.h = b.height * k
+                }
+            }
+            .setNegativeButton("ביטול", null).show()
     }
 
     private fun addStickyNote() {

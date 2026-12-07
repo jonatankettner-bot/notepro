@@ -14,7 +14,11 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** Things placed on a page that are not ink: a picture, a sticker or a sticky note. */
-enum class ItemType { IMAGE, STICKER, NOTE }
+enum class ItemType { IMAGE, STICKER, NOTE, TEXT, MATH }
+
+/** Text box paragraph styles (lessons round 7): size in page units and bold. */
+val TEXT_STYLES = listOf(Triple("כותרת", 54f, true), Triple("כותרת 1", 40f, true), Triple("כותרת 2", 32f, true),
+    Triple("גוף", 24f, false), Triple("הערה קטנה", 18f, false))
 
 /** Sticky-note colours (own pastel set). */
 val NOTE_COLORS = intArrayOf(0xFFFFE97A.toInt(), 0xFFFFC9D6.toInt(), 0xFFBFE6FF.toInt(), 0xFFC9F0C2.toInt(),
@@ -57,9 +61,11 @@ class PageItem(
     var locked = false
     /** Mirrored left-right (pictures and stickers). */
     var flip = false
+    /** TEXT: paragraph style, index into TEXT_STYLES. */
+    var style = 3
 
     fun copy(newId: String = id) = PageItem(newId, type, cx, cy, w, h, rot, file, sticker, text, color).also {
-        it.group = group; it.locked = locked; it.flip = flip
+        it.group = group; it.locked = locked; it.flip = flip; it.style = style
     }
 
     /** Corners x,y: top-left, top-right, bottom-right, bottom-left (before rotation, in that order). */
@@ -79,14 +85,14 @@ class PageItem(
     fun toJson(): JSONObject = JSONObject().put("id", id).put("type", type.name).put("cx", cx.toDouble()).put("cy", cy.toDouble())
         .put("w", w.toDouble()).put("h", h.toDouble()).put("rot", rot.toDouble()).put("file", file).put("sticker", sticker)
         .put("text", text).put("color", color)
-        .apply { if (group != 0L) put("g", group); if (locked) put("lock", true); if (flip) put("flip", true) }
+        .apply { if (group != 0L) put("g", group); if (locked) put("lock", true); if (flip) put("flip", true); if (type == ItemType.TEXT) put("style", style) }
 
     companion object {
         fun fromJson(o: JSONObject): PageItem? = runCatching {
             PageItem(o.getString("id"), ItemType.valueOf(o.getString("type")), o.getDouble("cx").toFloat(), o.getDouble("cy").toFloat(),
                 o.getDouble("w").toFloat(), o.getDouble("h").toFloat(), o.optDouble("rot", 0.0).toFloat(), o.optString("file"),
                 o.optString("sticker"), o.optString("text"), o.optInt("color", NOTE_COLORS[0])).apply {
-                group = o.optLong("g", 0L); locked = o.optBoolean("lock", false); flip = o.optBoolean("flip", false)
+                group = o.optLong("g", 0L); locked = o.optBoolean("lock", false); flip = o.optBoolean("flip", false); style = o.optInt("style", 3)
             }
         }.getOrNull()
     }
@@ -150,6 +156,38 @@ object StickerArt {
     }
 }
 
+/** Text boxes: one StaticLayout per (text, style, colour, width), cached. Mixed Hebrew / English is laid out right. */
+object TextArt {
+    private val cache = object : LinkedHashMap<String, StaticLayout>(64, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, StaticLayout>?) = size > 64
+    }
+    fun layout(text: String, style: Int, color: Int, width: Float): StaticLayout = cache.getOrPut("$style|$color|${width.toInt()}|$text") {
+        val st = TEXT_STYLES[style.coerceIn(0, TEXT_STYLES.size - 1)]
+        val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = st.second; this.color = color; typeface = if (st.third) Typeface.DEFAULT_BOLD else Typeface.DEFAULT }
+        val t = text.ifEmpty { " " }
+        StaticLayout.Builder.obtain(t, 0, t.length, tp, width.toInt().coerceAtLeast(10))
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setTextDirection(android.text.TextDirectionHeuristics.FIRSTSTRONG_RTL)
+            .setLineSpacing(0f, 1.15f).build()
+    }
+    /** Height the box needs for its text. */
+    fun height(text: String, style: Int, width: Float) = layout(text, style, INK, width).height.toFloat() + 4f
+}
+
+/** Formulas (LaTeX with our \ce{} for chemistry) drawn by JLaTeXMath into bitmaps, cached. Null = the LaTeX has an error. */
+object MathArt {
+    private const val PX = 96f
+    /** Page units per bitmap pixel: a formula comes out about as big as handwriting. */
+    const val UNIT = 0.42f
+    private val cache = HashMap<String, Bitmap?>()
+    fun bitmap(latex: String, color: Int): Bitmap? = cache.getOrPut("$color|$latex") {
+        runCatching {
+            val d = ru.noties.jlatexmath.JLatexMathDrawable.builder(Chem.expand(latex)).textSize(PX).color(color).padding(6).build()
+            val w = d.intrinsicWidth.coerceAtLeast(1); val h = d.intrinsicHeight.coerceAtLeast(1)
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b -> d.setBounds(0, 0, w, h); d.draw(Canvas(b)) }
+        }.getOrNull()
+    }
+}
+
 /** Draws items (in page units; the canvas already has the page transform). */
 class ItemPainter(private val loadImage: (String) -> Bitmap?) {
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -164,13 +202,18 @@ class ItemPainter(private val loadImage: (String) -> Bitmap?) {
         c.save()
         c.translate(it.cx, it.cy); c.rotate(Math.toDegrees(it.rot.toDouble()).toFloat())
         r.set(-it.w / 2, -it.h / 2, it.w / 2, it.h / 2)
-        if (it.flip && it.type != ItemType.NOTE) c.scale(-1f, 1f)
+        if (it.flip && (it.type == ItemType.IMAGE || it.type == ItemType.STICKER)) c.scale(-1f, 1f)
         when (it.type) {
             ItemType.IMAGE -> {
                 val b = loadImage(it.file)
                 if (b != null) c.drawBitmap(b, null, r, bmpPaint) else c.drawRect(r, missing)
             }
             ItemType.STICKER -> c.drawBitmap(StickerArt.bitmap(it.sticker), null, r, bmpPaint)
+            ItemType.TEXT -> { val lay = TextArt.layout(it.text, it.style, it.color, it.w); c.save(); c.clipRect(r); c.translate(r.left, r.top); lay.draw(c); c.restore() }
+            ItemType.MATH -> {
+                val b = MathArt.bitmap(it.text, it.color)
+                if (b != null) c.drawBitmap(b, null, r, bmpPaint) else c.drawRect(r, missing)
+            }
             ItemType.NOTE -> {
                 val rad = 6f
                 c.drawRoundRect(r.left + 2f, r.top + 4f, r.right + 2f, r.bottom + 5f, rad, rad, shadow)

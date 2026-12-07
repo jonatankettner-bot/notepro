@@ -1444,7 +1444,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             }
             IDrag.CORNER -> {
                 val l = st.local(w[0], w[1])
-                if (it.type == ItemType.NOTE) {   // notes change width and height freely
+                if (it.type == ItemType.NOTE || it.type == ItemType.TEXT) {   // notes / text boxes change width and height freely
                     it.w = (2 * kotlin.math.abs(l[0])).coerceAtLeast(60f); it.h = (2 * kotlin.math.abs(l[1])).coerceAtLeast(60f)
                 } else {                          // pictures and stickers keep their shape
                     val k = (kotlin.math.hypot(l[0], l[1]) / kotlin.math.hypot(st.w / 2, st.h / 2)).coerceAtLeast(0.1f)
@@ -1461,6 +1461,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         if (iDrag == IDrag.NONE) return
         iDrag = IDrag.NONE
         val before = iBefore
+        // A text box keeps the height its text needs at the new width.
+        selItem?.takeIf { iChanged && it.type == ItemType.TEXT }?.let { val nh = TextArt.height(it.text, it.style, it.w); it.cy += (nh - it.h) / 2; it.h = nh }
         if (iChanged && before != null) { selItem?.let { growPagesForRect(it.bounds()) }; pushItems(before) } else notifyItem()
         iBefore = null; iStart = null; iPointer = -1
         layer.invalidate()
@@ -1525,7 +1527,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         Families.isHighlighter(st.brush.family) -> SelKind.HIGHLIGHTER
         else -> SelKind.HANDWRITING
     }
-    private fun kindOf(it: PageItem) = if (it.type == ItemType.NOTE) SelKind.NOTE else SelKind.PICTURE
+    private fun kindOf(it: PageItem) = if (it.type == ItemType.NOTE || it.type == ItemType.TEXT) SelKind.NOTE else SelKind.PICTURE
 
     private fun lassoDown(x: Float, y: Float) {
         val w = toWorld(x, y)
@@ -1760,7 +1762,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         val itemCopies = selItems.map { it.copy(java.util.UUID.randomUUID().toString()).apply {
             group = 0L; locked = false
             if (horizontal) { cx = 2 * c - cx; rot = -rot } else { cy = 2 * c - cy; rot = Math.PI.toFloat() - rot }
-            if (type != ItemType.NOTE) flip = !flip
+            if (type == ItemType.IMAGE || type == ItemType.STICKER) flip = !flip
         } }
         items.addAll(itemCopies)
         pushWithItems(Act.Edit(emptyList(), copies), itemsBefore)
