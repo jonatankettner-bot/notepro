@@ -448,6 +448,161 @@ Duplicate, Create Template, Add Note Cover, Clear Page, Delete.
 6. Settings: two-pane layout on the tablet; one-line explanation under every switch.
 7. Note title: Notability hides it in the editor; we keep ours visible (the owner asked for title + back).
 
+
+## Round 5: inside a note (hands-on)
+Same set-up as round 4 (owner's tablet over adb, Notability for Android 1.14.10), but this time working
+**inside one new note** made for the test ("בדיקה"); no other note was opened, changed or deleted, nothing was
+imported from the tablet, nothing was bought. Text only, structure and behaviour only.
+Limits of the method: adb sends the stylus at a **constant pressure**, so pressure / Variable-vs-Fixed could not
+be judged; adb sends **one pointer only**, so pinch zoom and 2/3/4-finger gestures were not tested; the S Pen
+side button was not tested.
+
+### A new note
+- Opens on grid paper. A **large grey title** sits above the first page, on the grey margin, and is an editable
+  field (default text = date + "Note" + time). Typing there renames the note; the library card follows at once.
+- At the bottom of an empty first page: a faint row of shortcuts: Rule, Grid, Dots | Whiteboard, Record,
+  Import, Scan, Templates. They disappear once the page has content.
+- Undo history is per visit: after leaving the note and coming back, Undo starts greyed out.
+
+### Writing (pen, calligraphy, pencil)
+- 3 width presets out of 12 steps (pencil: 8 steps). Calligraphy draws a thin/thick line that depends on the
+  stroke direction (flat nib). Pencil is grey, thin and textured.
+- **Style popover**, behaviour: picking Variable / Fixed / Dashed / Dotted **closes the popover at once**.
+  The **effects are toggles**: tapping Rainbow or Glitter keeps the popover open, puts a round "−" badge on the
+  card and colours its label; **both effects can be on together**; tap again to switch one off. The style
+  button in the tray changes its icon to show the active style (e.g. a rainbow wave).
+- Rainbow on a black pen gives a dark-to-light grey gradient (the effect follows the ink colour).
+- A round icon button beside the stabilization slider showed no visible change when tapped.
+- **Colour slots**: long-press a slot → a one-item menu "Delete". `+` opens the same "Colors" popover; the
+  colour-wheel button turns the popover into a custom picker: back arrow, HEX field, preview square, ✓, a
+  saturation/brightness square and a hue bar.
+
+### Straight lines and shape detection (draw, then keep the pen still)
+- A wobbly line + hold → a perfectly straight line (stays the pen's colour, drawn a little thinner).
+- A rough circle / triangle / square + hold → a clean circle / triangle / square. It must be drawn densely:
+  a sparse stroke became a wrong shape (a "V" or a curve).
+- The new shape is **selected right away**: blue outline, a blue handle on each vertex (circle: 4 handles at
+  top / bottom / left / right), and a round **rotate button below** it. Dragging a corner handle resizes
+  (a square stays square). Only the newest shape keeps its handles.
+- A **finger tap on a shape** selects it again and opens a **horizontal floating menu above it**:
+  Fill, Stroke, Text, Duplicate, Cut, Copy, Delete, `⋮`.
+  - Fill: colour grid (+ recent row) and a "No fill" button.
+  - Stroke: "Width: 3" slider, 3 line styles (solid / dashed / dotted), colours (wheel button), "No stroke".
+  - `⋮`: Lock, Save as Sticker, Mirror horizontally, Mirror vertically.
+
+### Highlighter and eraser
+- Highlighter tray: 3 colours + `+`, 3 widths ordered **wide → narrow**, style button (Variable / Fixed /
+  Dashed / Dotted + stabilization, **no effects**). Round caps, see-through.
+- **Highlighter is drawn under the ink**: highlighting over existing handwriting leaves the ink on top, dark.
+- Eraser tray: 3 sizes, chips **Whole** / **Partial**.
+  - Partial cut a small gap out of a stroke; both pieces stay.
+  - Whole removed the whole stroke it touched.
+  - **Highlighter first**: touching a spot where a highlight lies over ink removed only the highlight.
+  - With the owner's settings the eraser stayed selected after erasing (no auto-return seen).
+
+### Lasso / selection
+- Box draws a rectangle, Free a loop. Ink inside gets a **blue halo** and a **dashed blue box** with 4 corner
+  handles and a rotate button under the box.
+- **Tap inside the selection → a vertical menu beside it**: Style, Copy, Cut, Duplicate, Deselect, Delete
+  (red), More `>`. More opens a **second menu to its side**: Convert to Math, Convert to Text, Save as
+  Sticker, Mirror horizontally, Mirror vertically, Send to front, Send to back, Send forward, Send backward.
+- Style (for ink): "Width" slider, 4 line styles (fixed, variable, dashed, dotted), "Colors" with eyedropper
+  and wheel, recent row, palette pages. Changes apply live and the popover stays open; the chosen colour
+  goes into the recent row.
+- Drag inside the box = move (any open popover closes). Corner handle = **proportional** resize, the line
+  width scales too. Rotate button = **free rotation**, the box turns with the content.
+- Duplicate: the copy lands slightly down-right of the original and becomes the selection.
+- **Long-press on empty page (select tool) → menu "Paste" / "Paste Image"**. Paste puts the copy with its corner
+  at the pressed point, selected. A plain tap on empty page with the select tool also opened this menu.
+- **Convert to Text** on handwriting ("HI R" written in block letters) replaced the ink at once with typed text
+  "HIR" in a text box at the same place — no confirmation, no preview. On a scribble with no letters it did
+  nothing.
+
+### Text
+- Text tool + tap on the page → a text box at that point and the keyboard. A **formatting strip** runs along
+  the bottom, above the keyboard: colour dot | paragraph style button ("Body") | B, I, U, `^` (more: strike,
+  superscript, subscript), link | checklist, bullets, numbers, quote, code block | alignment, line spacing |
+  indent +, indent − | text highlighter | "add favourite font".
+- Style button → popover with 6 chips (Large Title, Heading 1, Heading 2, Heading 3, Body, Caption), then a font
+  dropdown (Inter) and a size dropdown (14.0). Heading 1 = large and bold.
+- With the text tool active, tapping somewhere else starts a new box there ("tap anywhere").
+- A text box is selected with the lasso (not with a tap of the select tool): dashed box with 4 corner handles.
+  Corner-dragging a text box gave an unclear result in this test (layout of the text changed); not settled.
+
+### Stickers, GIF, sticky notes, images
+- **Stickers** (Media `+` → Add Sticker): a floating card with a drag bar, `×`, title; a row of category icons
+  (All, Recents, My Stickers, Favorites, then packs: Everyday 50, Back to School Basics, Halloween, STEM…);
+  below, sections (Recents, My Stickers, each pack) with one row of stickers and `>` to see all.
+  Tapping a sticker drops it in view, selected; **the card stays open** for more.
+- **GIF** (Media `+` → Giphy): card "GIF" with `×`, a search field, a 3-column grid of moving previews, a
+  "powered by" line. A tapped GIF is inserted large and selected; it keeps moving on the page.
+- Ink written before stays **on top of** stickers and GIFs; writing over them does not select them.
+- Sticker menu (tap): Copy, Cut, Duplicate, Deselect, Delete, More → Mirror ×2, Send to front / back,
+  Send forward / backward. GIF / image menu: **Crop**, Copy, Cut, Duplicate, **Lock**, Delete, More.
+- **Sticky notes** (Stickies tool): the side card picks colour + paper style; tapping a paper card drops a big
+  square sticky in the middle of the view; the card stays open. The sticky is **opaque and above the page
+  ink**. **Ink written on a sticky belongs to it**: dragging the sticky moved the writing with it. Sticky
+  menu: Style, Copy, Cut, Duplicate, Lock, Delete, More.
+
+### Ruler, review tape, laser, zoom (behind `>`)
+- Choosing a tool from `>` puts it in the **last slot of the main pill** (where Text was) and swaps back.
+- **Ruler**: a translucent band across the whole width with ticks and numbers on both edges and a round
+  angle dial ("0°") in the middle. Pen strokes drawn near an edge snap to it as a straight line, with a small
+  marker at the line end. Tap the ruler slot again to hide it.
+- **Review (tape)**: drawing with it lays a rounded, striped, opaque band over the page. Tap the band =
+  reveal what is under it (a faint outline stays); tap again = cover.
+- **Laser**: a soft glowing line that fades away after about two seconds; nothing is saved.
+- **Zoom**: the lower ~40 % of the screen becomes a magnified writing area; on the page a small blue frame
+  shows the zoomed spot (with a resize grip), the rest of the page is dimmed. A small floating bar: move
+  handle, back, forward, new line, `×`; a handle at the bottom edge sets the auto-advance area.
+
+### Recording
+- Record (from `>`): the slot becomes a red stop button with the running time under it. Writing during the
+  recording is linked to its time.
+- After stopping: a **player row attaches under the pill**: back 10 s, forward 10 s, elapsed, timeline,
+  total, `⋮`. The slot becomes Play / Pause.
+- While playing, **ink written during the recording is grey until the playback reaches it**, then shows in
+  full colour. **Tapping that ink jumps the playback** to when it was written.
+- `⋮` → "Recordings" card: one row per recording (play, name "Recording 1", length + date, scissors = trim,
+  delete), "Playback speed" chips 1x / 1.5x / 2x.
+  - Trim: a card with the name, a range bar with a handle at each end, start / "kept" / end times,
+    a preview play button, Cancel / Save (Save greyed until something changes).
+  - Delete: no dialog; the row turns into "Recording deleted · Undo".
+- After stopping, a bottom banner appeared: "Finish my notes · Beta · Try now · ×" (AI feature, not opened).
+
+### Pages
+- Pages panel (rail): the bookmark ribbon on a thumbnail toggles; the **Bookmarks** chip then lists only that
+  page. Page `⋯` → Add page added a page after it ("1 of 3"). **Outline** chip lists the note's headings with
+  their page ("p. 1").
+- The page counter chip appears while scrolling and fades out afterwards.
+- One-finger drag scrolls (with pen tools); a new page is added by itself once the last one is written on.
+
+### What they have that we don't have yet (vs. NotePro on this branch)
+Checked against the current code (MainActivity, NoteCanvasView, Items, Shapes, PagesPanel, Popovers).
+1. **Text tool** — ours is still "coming soon". Theirs: tap-anywhere text boxes, the bottom formatting strip,
+   paragraph styles (titles / headings / body / caption), fonts and sizes, lists, checklists, alignment.
+2. **Convert handwriting to text** (and to math) from the selection menu.
+3. **Audio recording** with the player row, grey-until-played ink, tap-ink-to-seek, speed, trim, list, delete.
+4. **Ruler, review tape, laser pointer, zoom writing area** — none exist in NotePro.
+5. **Copy / Cut / Paste** between places (long-press empty page → Paste). We only have Duplicate.
+6. **Layer order** (send to front / back / forward / backward) and **Mirror** for selections, shapes, stickers.
+7. **Lock** an object, **Crop** an image, **Save as sticker** (a "My Stickers" section).
+8. **Shape fill and stroke styles** on a selected shape (fill colour / no fill, line width, dashed / dotted,
+   no stroke) and the shapes' horizontal floating menu.
+9. **Sticker library with packs** (we have our own emoji stickers in 4 topics) and **GIF search**.
+10. **Sticky notes that carry their own ink** and sit above the page ink; sticky paper styles (rule / grid / dots
+    in several spacings). Ours are coloured cards with typed text, under the ink.
+11. **Highlighter drawn under the ink**, and the eraser removing highlighter before ink (as far as our code
+    shows, ours draws strokes in the order they were made).
+12. **Effects that combine** (rainbow and glitter together); ours is one effect at a time.
+13. **Second tap on the selected tool toggles the tray**; ours only re-opens a collapsed bar.
+14. **Outline** filter in the pages panel (headings list) — depends on the text tool.
+15. **Editable big title above the first page** and the faint empty-page shortcut row.
+Already comparable in NotePro: pen / fountain / pencil / highlighter with 3 widths and colour slots,
+dashed / dotted / rainbow / glitter / stabilization, whole / partial eraser, shape snapping with handles and
+rotation, lasso (free) with move / resize / rotate / recolour / duplicate / delete, pictures and stickers,
+pages panel with bookmarks and per-page menu, undo / redo.
+
 ## Sources
 - https://intercom.help/notability/en-us/articles/16299999-getting-started-with-notability-on-android
 - https://intercom.help/notability/en-us/articles/16300068-customize-your-toolbox
@@ -472,3 +627,4 @@ Duplicate, Create Template, Add Note Cover, Clear Page, Delete.
   - PgkbJ6Y41Ro "How to Customize and Hide Tools in Notability"
 - Round 3 videos (2026-11-28): mUyzQaxaEvE, YQIVLVWuOFU, DGu_1LlPhM4, 7iTtWkYrpJQ, mnSwh6rOLm8.
 - Round 4 (2026-12-07): hands-on review of Notability for Android 1.14.10 on the owner's tablet over adb.
+- Round 5 (2026-12-07): hands-on test inside one new note ("בדיקה") on the owner's tablet over adb.
