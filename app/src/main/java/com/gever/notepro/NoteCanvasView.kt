@@ -133,6 +133,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
 
     // ---- children ----
     private val layer = PaperLayer(ctx)
+    private val cursor = EraserCursor(ctx)
     val ink = InProgressStrokesView(ctx)
     private val predictor = MotionEventPredictor.newInstance(ink)
 
@@ -157,6 +158,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         setBackgroundColor(DESK)
         addView(layer, LayoutParams(-1, -1))
         addView(ink, LayoutParams(-1, -1))
+        addView(cursor, LayoutParams(-1, -1))
         ink.addFinishedStrokesListener(object : InProgressStrokesFinishedListener {
             override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
                 for (st in strokes.values) commit(st)
@@ -175,6 +177,34 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             InProgressStrokesView::class.java.getMethod("setLatencyDataCallback", LatencyDataCallback::class.java).invoke(ink, cb)
         } catch (_: Throwable) {}
         ink.setOnTouchListener { _, e -> onInput(e) }
+        ink.setOnHoverListener { _, e -> onHover(e); false }
+    }
+
+    // ---- eraser cursor (owner, 2026-12-07): a white dot with a thin black outline, the eraser's real size ----
+    private inner class EraserCursor(ctx: Context) : View(ctx) {
+        var cx = 0f; var cy = 0f; var on = false
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6FFFFFF.toInt() }
+        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.BLACK; strokeWidth = 0.8f * resources.displayMetrics.density }
+        init { isClickable = false; isFocusable = false }
+        override fun onDraw(c: Canvas) {
+            if (!on) return
+            val r = eraserRadiusDp * resources.displayMetrics.density
+            c.drawCircle(cx, cy, r, fill); c.drawCircle(cx, cy, r, edge)
+        }
+    }
+
+    private fun showEraserAt(x: Float, y: Float) { cursor.cx = x; cursor.cy = y; cursor.on = true; cursor.invalidate() }
+    private fun hideEraser() { if (cursor.on) { cursor.on = false; cursor.invalidate() } }
+
+    /** S Pen hovering: show the eraser dot when the eraser tool is on or the side button is held. */
+    private fun onHover(e: MotionEvent) {
+        val type = e.getToolType(0)
+        if (type != MotionEvent.TOOL_TYPE_STYLUS && type != MotionEvent.TOOL_TYPE_ERASER) return
+        val button = type == MotionEvent.TOOL_TYPE_ERASER || (e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+        when (e.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> if (tool == Tool.ERASER || button) showEraserAt(e.x, e.y) else hideEraser()
+            MotionEvent.ACTION_HOVER_EXIT -> hideEraser()
+        }
     }
 
     // ================= geometry =================
@@ -385,7 +415,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             targets = collectTargets(null)
             return
         }
-        if (erasing) { erasedNow.clear(); addedNow.clear(); eraseAt(e.getX(idx), e.getY(idx)) }
+        if (erasing) { erasedNow.clear(); addedNow.clear(); showEraserAt(e.getX(idx), e.getY(idx)); eraseAt(e.getX(idx), e.getY(idx)) }
         else {
             predictor.record(e)
             val b = brush(); strokeBrush = b
@@ -422,6 +452,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 if (erasing) {
                     for (h in 0 until e.historySize) eraseAt(e.getHistoricalX(idx, h), e.getHistoricalY(idx, h))
                     eraseAt(e.getX(idx), e.getY(idx))
+                    showEraserAt(e.getX(idx), e.getY(idx))
                 } else if (live != null) {
                     liveMove(e.getX(idx), e.getY(idx))          // snapped: the pen now shapes the shape
                 } else {
@@ -459,6 +490,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         if (erasing) {
             if (erasedNow.isNotEmpty() || addedNow.isNotEmpty()) push(Act.Edit(erasedNow.toList(), addedNow.toList()))
             erasedNow.clear(); addedNow.clear(); erasing = false
+            hideEraser()
             onEraseEnded?.invoke(eraseFromTool)
         } else currentId?.let { id ->
             if (cancel) ink.cancelStroke(id, e) else { predictor.record(e); ink.finishStroke(e, penPointer, id) }

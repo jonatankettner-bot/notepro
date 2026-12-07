@@ -40,7 +40,8 @@ private const val REQ_CAMERA = 42
 /** "הערה · 27 בנוב׳ 2026" */
 fun defaultTitle(): String = "הערה · " + SimpleDateFormat("d בMMM yyyy", Locale.forLanguageTag("he")).format(Date())
 
-private val ERASER_SIZES = floatArrayOf(6f, 12f, 24f)   // radius, screen dp
+/** Eraser size scale: step 1..ERASER_STEPS, radius = 2 dp per step. */
+private const val ERASER_STEPS = 30
 private val DOT_RADII = floatArrayOf(3f, 5f, 8f)         // how the 3 width presets look
 
 /**
@@ -270,6 +271,7 @@ class MainActivity : Activity() {
         canvas.usePressure = p.usePressure; canvas.usePrediction = p.usePrediction; canvas.fingerDraws = p.fingerDraws
         canvas.snapLines = p.snapLines; canvas.tapGestures = p.tapGestures; autoDeselectEraser = p.autoDeselectEraser
         canvas.pageCacheOn = p.pageCache
+        applyEraser()
         if (p.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyDock(p.dockedToolbar)
@@ -530,10 +532,19 @@ class MainActivity : Activity() {
                 optionsRow.addView(filterChip)
             }
             Tool.ERASER -> {
-                ERASER_SIZES.forEachIndexed { i, r ->
-                    optionsRow.addView(WidthDot(this, DOT_RADII[i], r == canvas.eraserRadiusDp, 0xFF9AA3AF.toInt()).apply {
-                        setOnClickListener { canvas.eraserRadiusDp = r; refresh() }
-                    }, LinearLayout.LayoutParams(dp(42), dp(48)))
+                // 3 size slots like the pen's widths (owner, 2026-12-07): tap = use, tap the selected one = size
+                // scale; the new size stays in that slot.
+                val sizes = eraserSizes()
+                for (k in 0..2) {
+                    val dot = WidthDot(this, eraserDot(sizes[k]), k == eraserSel(), 0xFF9AA3AF.toInt())
+                    dot.contentDescription = "גודל מחק ${sizes[k]}"
+                    dot.setOnClickListener {
+                        if (k == eraserSel()) showWidthPopover(dot, ERASER_STEPS, sizes[k], "גודל מחק") { v ->
+                            sizes[k] = v; prefs.putStr("eraser.sizes", sizes.joinToString(",")); applyEraser()
+                            dot.dotRadiusDp = eraserDot(v); dot.invalidate()
+                        } else { prefs.putInt("eraser.sel", k); applyEraser(); refresh() }
+                    }
+                    optionsRow.addView(dot, LinearLayout.LayoutParams(dp(42), dp(48)))
                 }
                 optionsRow.addView(vDivider())
                 optionsRow.addView(chip("מחיקת קו שלם", canvas.eraserMode == EraserMode.WHOLE) { canvas.eraserMode = EraserMode.WHOLE; refresh() })
@@ -579,6 +590,20 @@ class MainActivity : Activity() {
                 if (canvas.tool == Tool.HIGHLIGHTER) { optionsRow.addView(vDivider()); optionsRow.addView(hlStyleButton()) }
             }
         }
+    }
+
+    // ---- eraser size slots (prefs "eraser.sizes" = 3 steps, "eraser.sel" = the slot in use) ----
+    private fun eraserSizes(): IntArray {
+        val v = prefs.str("eraser.sizes", "3,6,12").split(',').mapNotNull { it.trim().toIntOrNull() }
+        return if (v.size == 3) v.map { it.coerceIn(1, ERASER_STEPS) }.toIntArray() else intArrayOf(3, 6, 12)
+    }
+    private fun eraserSel() = prefs.int("eraser.sel", 1).coerceIn(0, 2)
+    private fun eraserDot(step: Int) = 2f + 9f * (step - 1) / (ERASER_STEPS - 1f)
+    private fun applyEraser() { canvas.eraserRadiusDp = 2f * eraserSizes()[eraserSel()] }
+
+    override fun onBackPressed() {
+        if (dismissPopovers()) return
+        @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     private fun setInkColor(ink: InkSettings, c: Int) {

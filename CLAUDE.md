@@ -79,11 +79,16 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   to `Prefs`). Optional docked toolbar (`Prefs.dockedToolbar`): a white strip behind pill + title. Autosaves
   3 s after the last change, plus on onPause.
 - Toolbar (MainActivity, "floating toolbar (two rows)"): row 1 = pen, fountain pen, pencil, highlighter,
-  eraser, lasso, insert, shapes, sticky note | text, collapse chevron. Row 2 = the tool's options: colour slots (tap selected = colour popover,
+  eraser, lasso, insert, shapes, sticky note | text, collapse chevron.
+  Eraser (owner, 2026-12-07): 3 size slots like the pen widths (prefs `eraser.sizes` = steps 1..30, radius 2 dp
+  per step, `eraser.sel`); tapping the selected slot opens the size scale and the slot keeps the new size.
+  While erasing, and while the S Pen hovers with the eraser tool or the side button, a white dot with a thin
+  black outline shows the eraser's size (NoteCanvasView `EraserCursor`). Row 2 = the tool's options: colour slots (tap selected = colour popover,
   long-press = change/remove, + adds up to 6) | 3 width presets (tap selected = width slider) | pen style.
   Per-tool colours/widths live in `InkSettings.kt` and are saved in Prefs (keys `pen.*`, `fountain.*`,
   `pencil.*`, `hl.*`, `pen.type`, `pen.effect`, `pen.stab`, `tool`, `recentColors`).
-- `Popovers.kt` — Bubble popover with arrow (`showPopover`), colour popover (recent colours, 4 swipeable
+- `Popovers.kt` — Bubble popover with arrow (`showPopover`; NOT focusable since 2026-12-07: a touch outside closes it
+  and still reaches the page, so the S Pen button erases at once; Back closes it via `openPopovers`), colour popover (recent colours, 4 swipeable
   palette pages from `COLOR_PAGES`, eyedropper, custom colour dialog), width slider, pen style popover
   (variable / fixed / dashed / dotted, rainbow / glitter effects, stabilization 0.0–1.0), shared small views.
 - `Brushes.kt` — `Families`: every brush family and the 1-byte code stored per stroke in ink.bin

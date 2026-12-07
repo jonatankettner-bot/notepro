@@ -97,12 +97,32 @@ fun showPopover(anchor: View, content: View, innerPadDp: Int = 14): PopupWindow 
     val x = (cx - w / 2).coerceIn(-sh + ctx.dpi(6), maxOf(-sh + ctx.dpi(6), root.width - w + sh - ctx.dpi(6)))
     val y = if (fitsBelow) below else loc[1] - h + sh - ctx.dpi(4)
     bubble.arrowX = (cx - x).toFloat()
-    val pw = PopupWindow(bubble, w, h, true).apply {
+    // Not focusable (owner, 2026-12-07): a touch outside closes the popover AND still reaches the page, so the
+    // S Pen button erases (or the pen writes) at once instead of the first touch only closing the popover.
+    val pw = PopupWindow(bubble, w, h, false).apply {
         setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT)); isOutsideTouchable = true; isClippingEnabled = false
     }
+    // Back closes the popover (Android 13+: the system back callback; older: MainActivity.onBackPressed).
+    val act = ctx as? Activity
+    var backCb: Any? = null
+    if (android.os.Build.VERSION.SDK_INT >= 33 && act != null) {
+        val cb = android.window.OnBackInvokedCallback { pw.dismiss() }
+        act.onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
+        backCb = cb
+    }
+    pw.setOnDismissListener {
+        openPopovers.remove(pw)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && act != null && backCb != null)
+            act.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCb as android.window.OnBackInvokedCallback)
+    }
     pw.showAtLocation(anchor, Gravity.TOP or Gravity.LEFT, x, y)
+    openPopovers.add(pw)
     return pw
 }
+
+/** Popovers on screen (they are not focusable, so the Back key reaches the activity: it closes these first). */
+val openPopovers = mutableListOf<PopupWindow>()
+fun dismissPopovers(): Boolean { if (openPopovers.isEmpty()) return false; for (p in openPopovers.toList()) p.dismiss(); openPopovers.clear(); return true }
 
 // ======================================================================================
 // Small views shared by the toolbar and the popovers
@@ -521,15 +541,15 @@ class ColorPickerDialog(private val act: Activity, initial: Int, private val onP
 }
 
 /** "עובי: N" with a step slider; [onChange] gets the new step. */
-fun showWidthPopover(anchor: View, steps: Int, value: Int, onChange: (Int) -> Unit) {
+fun showWidthPopover(anchor: View, steps: Int, value: Int, label: String = "עובי", onChange: (Int) -> Unit) {
     val ctx = anchor.context
     val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     val title = TextView(ctx).apply {
-        text = "עובי: $value"; textSize = 17f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        text = "$label: $value"; textSize = 17f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         textAlignment = View.TEXT_ALIGNMENT_VIEW_START
     }
     col.addView(title)
-    col.addView(StepSlider(ctx, steps, value) { v -> title.text = "עובי: $v"; onChange(v) },
+    col.addView(StepSlider(ctx, steps, value) { v -> title.text = "$label: $v"; onChange(v) },
         LinearLayout.LayoutParams(ctx.dpi(320), -2).apply { topMargin = ctx.dpi(10) })
     showPopover(anchor, col, innerPadDp = 18)
 }
