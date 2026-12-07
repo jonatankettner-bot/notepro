@@ -79,6 +79,9 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         set(v) { field = v; layer.invalidate() }
     var paperColor = Color.WHITE
         set(v) { field = v; layer.invalidate() }
+    /** Per-page picture cache for smooth scrolling (⋮ menu can switch it off). */
+    var pageCacheOn = true
+        set(v) { field = v; if (!v) layer.clearCache(); layer.invalidate() }
     var eraserMode = EraserMode.WHOLE
     /** Eraser radius in screen dp (independent of zoom). */
     var eraserRadiusDp = 12f
@@ -1976,33 +1979,144 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             c.drawText(label, lx, top + th / 2 + 4.5f * d, pillText)
         }
 
-        override fun onDraw(c: Canvas) {
-            val visTop = (0f - ty) / s; val visBottom = (height - ty) / s
-            val visLeft = (0f - tx) / s; val visRight = (width - tx) / s
-            c.save(); c.concat(m)
-            pagePaint.color = paperColor
-            for (i in 0 until pages) {
-                val top = pageTop(i)
-                if (top > visBottom || top + PAGE_H < visTop) continue
-                page.set(0f, top, PAGE_W, top + PAGE_H)
-                c.drawRect(page.left - 2f, page.top - 1f, page.right + 2f, page.bottom + 4f, shadowPaint)
-                c.drawRect(page, pagePaint)
-                drawPattern(c, page)
+        // ---- per-page picture cache (lessons round 6: scrolling a long note must stay smooth) ----
+        private inner class PageCache(val bmp: android.graphics.Bitmap, val scale: Float, val sig: Long)
+        private val pageCache = HashMap<Int, PageCache>()
+        private val lastSig = HashMap<Int, Long>()
+        private val sigChangedAt = HashMap<Int, Long>()
+        private var lastScale = 0f; private var scaleChangedAt = 0L
+        private val region = RectF()
+        private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        private val cacheRetry = Runnable { invalidate() }
+
+        /** A page plus half the gap around it and a margin at the sides: what its picture holds. */
+        private fun pageRegion(i: Int, r: RectF) { val top = pageTop(i); r.set(-40f, top - GAP / 2, PAGE_W + 40f, top + PAGE_H + GAP / 2) }
+
+        /** Changes whenever anything drawn in the region changes (strokes are immutable, so identity is enough). */
+        private fun pageSig(r: RectF, moving: Boolean): Long {
+            var h = 1125899906842597L
+            fun mix(v: Long) { h = h * 31 + v }
+            mix(paper.ordinal.toLong()); mix(paperColor.toLong()); mix(if (moving) 1 else 0)
+            for (st in strokes) {
+                val b = boundsOf(st)
+                if (b.bottom < r.top || b.top > r.bottom) continue
+                if (moving && selection.any { it === st }) continue
+                mix(System.identityHashCode(st).toLong())
             }
-            val moving = !selEmpty() && (selDx != 0f || selDy != 0f || selK != 1f)
-            val selT = Matrix().apply { setScale(selK, selK, selBounds.left, selBounds.top); postTranslate(selDx, selDy) }
+            for (it in items) {
+                val b = it.bounds(); if (b.bottom < r.top || b.top > r.bottom) continue
+                if (moving && selItems.any { x -> x === it }) continue
+                mix(it.id.hashCode().toLong()); mix(it.cx.toBits().toLong()); mix(it.cy.toBits().toLong()); mix(it.w.toBits().toLong())
+                mix(it.h.toBits().toLong()); mix(it.rot.toBits().toLong()); mix(it.text.hashCode().toLong()); mix(it.color.toLong())
+                mix(if (it.flip) 7 else 3); mix(it.file.hashCode().toLong())
+            }
+            return h
+        }
+
+        /** Paper, pattern, items and ink of page i (canvas already in page units; [tm] = page -> pixels). */
+        fun drawPageContent(c: Canvas, i: Int, tm: Matrix, moving: Boolean, visLeft: Float, visRight: Float) {
+            val top = pageTop(i)
+            pagePaint.color = paperColor
+            page.set(0f, top, PAGE_W, top + PAGE_H)
+            c.drawRect(page.left - 2f, page.top - 1f, page.right + 2f, page.bottom + 4f, shadowPaint)
+            c.drawRect(page, pagePaint)
+            drawPattern(c, page)
+            val r = RectF(); pageRegion(i, r)
             for (it in items) {   // under the ink, so it can be written on
-                if (moving && selItems.any { s -> s === it }) { c.save(); c.concat(selT); itemPainter.draw(c, it); c.restore(); continue }
-                val b = it.bounds(); if (b.bottom >= visTop && b.top <= visBottom) itemPainter.draw(c, it)
+                if (moving && selItems.any { x -> x === it }) continue
+                val b = it.bounds(); if (b.bottom >= r.top && b.top <= r.bottom) itemPainter.draw(c, it)
             }
             // Two passes: highlighter first, so handwriting always stays on top of it (owner, round 5).
             for (hlPass in booleanArrayOf(true, false)) for (st in strokes) {
                 if (Families.isHighlighter(st.brush.family) != hlPass) continue
                 val b = boundsOf(st)
-                if (b.bottom < visTop || b.top > visBottom || b.right < visLeft || b.left > visRight) continue
-                if (moving && st in selection) continue
-                renderer.draw(c, st, m)
+                if (b.bottom < r.top || b.top > r.bottom || b.right < visLeft || b.left > visRight) continue
+                if (moving && selection.any { it === st }) continue
+                renderer.draw(c, st, tm)
             }
+        }
+
+        /** Draws page i from its picture, (re)building it when the page has been still for a moment. False = draw directly. */
+        private fun drawCached(c: Canvas, i: Int, sig: Long, now: Long): Boolean {
+            if (!pageCacheOn) return false
+            val w = ((PAGE_W + 80f) * s).toInt(); val h = ((PAGE_H + GAP) * s).toInt()
+            if (w.toLong() * h > 14_000_000L) { dropCache(i); return false }       // zoomed far in: too big to keep
+            var pc = pageCache[i]
+            val calm = now - (sigChangedAt[i] ?: 0L) > 260 && now - scaleChangedAt > 200
+            val fresh = pc != null && pc.sig == sig && kotlin.math.abs(pc.scale / s - 1f) < 0.01f
+            if (!fresh) {
+                if (calm) {
+                    pc = buildCache(i, sig, w, h) ?: return false
+                } else {
+                    removeCallbacks(cacheRetry); postDelayed(cacheRetry, 280)
+                    // Same content, only the zoom moved (pinch in progress): stretch the old picture for now.
+                    if (pc == null || pc.sig != sig) return false
+                }
+            }
+            pc ?: return false
+            pageRegion(i, region)
+            val dst = RectF(region); m.mapRect(dst)
+            if (fresh || pc.scale == s) {   // 1:1 on whole pixels stays sharp
+                val l = kotlin.math.round(dst.left); val t = kotlin.math.round(dst.top)
+                dst.set(l, t, l + pc.bmp.width, t + pc.bmp.height)
+            }
+            c.drawBitmap(pc.bmp, null, dst, bmpPaint)
+            return true
+        }
+
+        private fun buildCache(i: Int, sig: Long, w: Int, h: Int): PageCache? {
+            // Keep a few pages around the current one; drop the far ones first.
+            if (pageCache.size >= 3 && i !in pageCache) {
+                val far = pageCache.keys.maxByOrNull { kotlin.math.abs(it - i) }; if (far != null) dropCache(far)
+            }
+            val old = pageCache[i]
+            val bmp = if (old != null && old.bmp.width == w && old.bmp.height == h) old.bmp.also { it.eraseColor(0) }
+                else runCatching { android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888) }.getOrNull() ?: return null
+            if (old != null && old.bmp !== bmp) old.bmp.recycle()
+            pageRegion(i, region)
+            val tm = Matrix().apply { setTranslate(-region.left, -region.top); postScale(s, s) }
+            val bc = Canvas(bmp); bc.concat(tm)
+            drawPageContent(bc, i, tm, !selEmpty() && (selDx != 0f || selDy != 0f || selK != 1f), region.left, region.right)
+            return PageCache(bmp, s, sig).also { pageCache[i] = it }
+        }
+
+        private fun dropCache(i: Int) { pageCache.remove(i)?.bmp?.recycle() }
+
+        /** When nothing moves, prepare the page just below (or above) so scrolling onto it needs no drawing. */
+        private val prefetch = Runnable {
+            if (!pageCacheOn || !scroller.isFinished || gesturing || penPointer != -1 || !selEmpty() || pageCache.size >= 3) return@Runnable
+            val cur = currentPage()
+            for (i in intArrayOf(cur + 1, cur - 1)) {
+                if (i !in 0 until pages || pageCache[i] != null) continue
+                val w = ((PAGE_W + 80f) * s).toInt(); val h = ((PAGE_H + GAP) * s).toInt()
+                if (w.toLong() * h > 14_000_000L) return@Runnable
+                pageRegion(i, region); val sig = pageSig(region, false)
+                lastSig[i] = sig; sigChangedAt[i] = 0L
+                buildCache(i, sig, w, h); break
+            }
+        }
+        fun clearCache() { for (k in pageCache.keys.toList()) dropCache(k); lastSig.clear() }
+
+        override fun onDraw(c: Canvas) {
+            val visTop = (0f - ty) / s; val visBottom = (height - ty) / s
+            val visLeft = (0f - tx) / s; val visRight = (width - tx) / s
+            val moving = !selEmpty() && (selDx != 0f || selDy != 0f || selK != 1f)
+            val selT = Matrix().apply { setScale(selK, selK, selBounds.left, selBounds.top); postTranslate(selDx, selDy) }
+            val now = android.os.SystemClock.uptimeMillis()
+            if (s != lastScale) { lastScale = s; scaleChangedAt = now }
+            // Each visible page: from its cached picture when nothing on it changed lately, else drawn directly.
+            for (i in 0 until pages) {
+                val top = pageTop(i)
+                if (top > visBottom || top + PAGE_H < visTop) continue
+                pageRegion(i, region)
+                val sig = pageSig(region, moving)
+                if (sig != lastSig[i]) { lastSig[i] = sig; sigChangedAt[i] = now }
+                if (!drawCached(c, i, sig, now)) {
+                    c.save(); c.concat(m); c.clipRect(region); drawPageContent(c, i, m, moving, visLeft, visRight); c.restore()
+                }
+            }
+            c.save(); c.concat(m)
+            if (moving) for (it in items) if (selItems.any { x -> x === it }) { c.save(); c.concat(selT); itemPainter.draw(c, it); c.restore() }
             preview?.let { renderer.draw(c, it, m) }   // the snapped shape while the pen is still down
             if (!selEmpty()) {
                 val t = selT
@@ -2034,6 +2148,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             }
             c.restore()
             drawShapeUi(c)
+            if (pageCacheOn) { removeCallbacks(prefetch); postDelayed(prefetch, 400) }
         }
 
         fun drawPattern(c: Canvas, p: RectF) {

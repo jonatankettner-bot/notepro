@@ -266,6 +266,7 @@ class MainActivity : Activity() {
         val p = Prefs(this)
         canvas.usePressure = p.usePressure; canvas.usePrediction = p.usePrediction; canvas.fingerDraws = p.fingerDraws
         canvas.snapLines = p.snapLines; canvas.tapGestures = p.tapGestures; autoDeselectEraser = p.autoDeselectEraser
+        canvas.pageCacheOn = p.pageCache
         if (p.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyDock(p.dockedToolbar)
@@ -1099,6 +1100,7 @@ class MainActivity : Activity() {
             MenuItem("חזרה אוטומטית מהמחק", checked = p.autoDeselectEraser) { p.autoDeselectEraser = !p.autoDeselectEraser; applyPrefs() },
             MenuItem("אצבע כותבת", checked = p.fingerDraws) { p.fingerDraws = !p.fingerDraws; applyPrefs() },
             MenuItem("סרגל כלים קבוע", checked = p.dockedToolbar) { p.dockedToolbar = !p.dockedToolbar; applyPrefs() },
+            MenuItem("גלילה מהירה (מטמון עמודים)", checked = p.pageCache) { p.pageCache = !p.pageCache; applyPrefs() },
             MenuItem("נתוני עט", checked = showDiag) { showDiag = !showDiag; renderDiag() },
             MenuItem("הגדרות…", separatorBefore = true) { startActivity(android.content.Intent(this, SettingsActivity::class.java)) },
         ), minWidthDp = 240)

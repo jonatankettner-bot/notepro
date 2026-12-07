@@ -17,6 +17,8 @@ class Prefs(ctx: Context) {
     /** Toolbar in a fixed strip above the page instead of floating over it. */
     var dockedToolbar get() = b("dockedToolbar", false); set(v) = set("dockedToolbar", v)
     var keepScreenOn get() = b("keepScreenOn", true); set(v) = set("keepScreenOn", v)
+    /** Per-page picture cache (smooth scrolling). */
+    var pageCache get() = b("pageCache", true); set(v) = set("pageCache", v)
 
     /** Second toolbar row (tool options) hidden. */
     var toolbarCollapsed get() = b("toolbarCollapsed", false); set(v) = set("toolbarCollapsed", v)

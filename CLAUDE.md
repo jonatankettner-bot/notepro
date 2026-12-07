@@ -163,7 +163,12 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
 - `NoteCanvasView.kt` — pages, view transform (world↔screen), pen vs finger input, whole/partial eraser,
   undo/redo, rendering, page counter callback. Highlighter strokes are drawn in a first pass, under all other
   ink (canvas, moving selection, thumbnails); where a highlight covers ink, the eraser removes the highlight first.
-  Known perf TODO: every frame redraws all visible strokes; add per-page bitmap caching when notes get long.
+  Per-page picture cache (lessons round 6, PaperLayer "per-page picture cache"): each visible page (plus half
+  the gap and a 40-unit side margin) is drawn once into a bitmap at the current zoom and reused while its
+  signature (`pageSig`: stroke identities, item fields, paper) is unchanged. A page that changed in the last
+  ~260 ms, or a zoom still moving, is drawn directly (pinch stretches the old picture); at most 3 pages,
+  ≤14 M pixels each; the next page is prepared when idle (`prefetch`). ⋮ → "גלילה מהירה" switches it off
+  (prefs `pageCache`). Benchmark like Notability: `dumpsys gfxinfo com.gever.notepro reset`, scroll, dump.
 - `LibraryActivity.kt` — launcher/home: sidebar (All / Recent / Favourites / Unfiled, nested folders with
   colour or emoji, long-press menu), note-card grid with thumbnails and `⋮` menu, search, "+ הערה חדשה".
 - `NoteStore.kt` — local storage in filesDir: library.json (folders), notes/<id>/meta.json, ink.bin (own
