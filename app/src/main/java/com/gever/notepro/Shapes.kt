@@ -162,7 +162,12 @@ class LineShape(
     /** The end marks' size: as set, but never more than 40% of the line. */
     fun headSize(): Float { val l = len(); val h = if (head > 0f) head else (0.12f * l).coerceIn(18f, 50f); return min(h, 0.4f * l) }
 
-    private fun elbowHorizontal() = abs(x2 - x1) >= abs(y2 - y1)
+    /** A connector leaves its shape's side straight out: right / left side = horizontal first. */
+    private fun elbowHorizontal() = when {
+        fromSide in 0..3 -> fromSide % 2 == 0
+        toSide in 0..3 -> toSide % 2 == 0
+        else -> abs(x2 - x1) >= abs(y2 - y1)
+    }
 
     /** The line itself as a polyline (no end marks). */
     fun path(): FloatArray = when (kind) {

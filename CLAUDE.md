@@ -124,6 +124,12 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   elbow). Shapes popover → "קו / חץ" panel (prefs `line.kind`, `line.se`, `line.ee`); "צייר קו בעט" sets
   `NoteCanvasView.lineTool`: each pen drag draws one line until another tool is picked. Changing the style
   while a line shows its handles restyles it (`restyleEditedLine`). Every shape has an `id` (JSON "id").
+  Connectors (lessons round 3, NoteCanvasView "connectors"): a closed shape showing handles has 4 blue arrows;
+  a tap adds a copy on that side joined by a connector (`addConnected`, style = line tool). A `LineShape` with
+  `fromId` / `toId` is a connector: `push()` re-routes every connector whose shapes moved (facing sides, bent
+  routes become elbows) inside the same undo step; while a handle is dragged they follow live
+  (`dragConnBefore`). A line end dropped on a shape attaches to it (`attachEnds`), dragged off comes loose.
+  Duplicating gives the copies new ids and re-links copied connectors.
 - `Items.kt` — page items under the ink: pictures (gallery / camera, copied into notes/<id>/media/,
   ≤2048 px, EXIF-upright), stickers (emoji in 4 topics, drawn as bitmaps) and sticky notes (coloured card
   with text). Saved in notes/<id>/items.json. On the canvas (NoteCanvasView "page items"): a finger tap

@@ -59,6 +59,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         private const val NO_DRAG = -1
         private const val BODY = -2
         private const val ROTATE = -3
+        /** The blue "add a connected copy" arrows: ADD_0 - side (0 right, 1 bottom, 2 left, 3 top). */
+        private const val ADD_0 = -10
     }
 
     // ---- settings driven by the toolbar ----
@@ -284,6 +286,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 if (button || tool == Tool.ERASER) { exitEdit(); deselectItem() }
                 else if (isInkTool()) {
                     val eh = if (editShape != null) hitTest(e.x, e.y) else NO_DRAG
+                    if (eh <= ADD_0) { addConnected(ADD_0 - eh); pickSwallow = true; return true }   // a button: no delay
                     val ih = if (eh == NO_DRAG && selItem != null) itemHit(e.x, e.y) else IDrag.NONE
                     if (eh != NO_DRAG || ih != IDrag.NONE) {
                         startPen(e, 0, type)
@@ -575,7 +578,110 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         return runs.filter { it.size >= 2 }.map { Stroke(st.brush, it.toImmutable()) }
     }
 
-    private fun push(a: Act) { undoS.addLast(a); redoS.clear(); dirty = true; onHistoryChanged?.invoke() }
+    private fun push(a: Act) {
+        // Connectors follow the shapes they join, in the same undo step.
+        val ch = rerouteConnectors()
+        val act = if (ch.isEmpty()) a else Act.Group(listOf(a, connEdit(ch.map { it.first to it.second })))
+        undoS.addLast(act); redoS.clear(); dirty = true; onHistoryChanged?.invoke()
+    }
+
+    // ================= connectors (lessons round 3) =================
+    /** Line style for new connectors (the line tool's kind and ends). Set by the activity. */
+    var connectorStyle: () -> LineShape = { LineShape(0f, 0f, 0f, 0f, kind = LineKind.ELBOW, endEnd = LineEnd.ARROW) }
+
+    /** An undo step that swaps connector strokes back: (index, stroke before). The strokes now at those indices are the "after". */
+    private fun connEdit(before: List<Pair<Int, Stroke>>): Act.Edit {
+        val sorted = before.sortedBy { it.first }
+        return Act.Edit(sorted.map { it.second to it.first }, sorted.map { strokes[it.first] })
+    }
+
+    private fun anchor(sh: Shape, side: Int): FloatArray {
+        val b = sh.bounds()
+        return when (side) {
+            0 -> floatArrayOf(b.right, b.centerY()); 1 -> floatArrayOf(b.centerX(), b.bottom)
+            2 -> floatArrayOf(b.left, b.centerY()); else -> floatArrayOf(b.centerX(), b.top)
+        }
+    }
+
+    private fun facing(dx: Float, dy: Float) =
+        if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) (if (dx >= 0) 0 else 2) else (if (dy >= 0) 1 else 3)
+
+    /** Puts the connector's attached ends on the facing sides of its shapes; a bent route becomes an elbow. */
+    private fun route(c: LineShape, a: Shape?, b: Shape?) {
+        val ca = a?.center() ?: floatArrayOf(c.x1, c.y1); val cb = b?.center() ?: floatArrayOf(c.x2, c.y2)
+        val dx = cb[0] - ca[0]; val dy = cb[1] - ca[1]
+        if (a != null) { c.fromSide = facing(dx, dy); val p = anchor(a, c.fromSide); c.x1 = p[0]; c.y1 = p[1] }
+        if (b != null) { c.toSide = facing(-dx, -dy); val p = anchor(b, c.toSide); c.x2 = p[0]; c.y2 = p[1] }
+        if (a != null && b != null && c.kind == LineKind.STRAIGHT &&
+            kotlin.math.abs(c.x2 - c.x1) > 2f && kotlin.math.abs(c.y2 - c.y1) > 2f) c.kind = LineKind.ELBOW
+    }
+
+    /** Re-routes every connector whose shapes moved, in place. Returns (index, old stroke, new stroke). */
+    private fun rerouteConnectors(): List<Triple<Int, Stroke, Stroke>> {
+        var any = false
+        val byId = HashMap<Long, Shape>()
+        for (st in strokes) { val sh = shapes[st] ?: continue
+            if (sh is LineShape) { if (sh.fromId != 0L || sh.toId != 0L) any = true } else if (sh.closed) byId[sh.id] = sh }
+        if (!any) return emptyList()
+        val out = ArrayList<Triple<Int, Stroke, Stroke>>()
+        for (k in strokes.indices) {
+            val st = strokes[k]; val c = shapes[st] as? LineShape ?: continue
+            if (c.fromId == 0L && c.toId == 0L) continue
+            val a = byId[c.fromId]; val b = byId[c.toId]
+            if (a == null && b == null) continue
+            val n = c.copy() as LineShape
+            route(n, a, b)
+            if (kotlin.math.abs(n.x1 - c.x1) < 0.01f && kotlin.math.abs(n.y1 - c.y1) < 0.01f && kotlin.math.abs(n.x2 - c.x2) < 0.01f &&
+                kotlin.math.abs(n.y2 - c.y2) < 0.01f && n.kind == c.kind) continue
+            val nst = strokeOf(n, st.brush, pressureOf(st)) ?: continue
+            strokes[k] = nst; shapes[nst] = n.copy(); out += Triple(k, st, nst)
+            if (editStroke === st) { editStroke = nst; editShape = n }
+        }
+        if (out.isNotEmpty()) growPagesFor(out.map { it.third })
+        return out
+    }
+
+    /** Ends of [c] that sit on a closed shape get attached to it (a free end gets detached). */
+    private fun attachEnds(c: LineShape, ends: IntArray) {
+        for (e in ends) {
+            val x = if (e == 0) c.x1 else c.x2; val y = if (e == 0) c.y1 else c.y2
+            var hit: Shape? = null
+            for (st in strokes.asReversed()) {
+                val sh = shapes[st] ?: continue
+                if (!sh.closed) continue
+                val b = sh.bounds(); val pad = 14 * u
+                if (x >= b.left - pad && x <= b.right + pad && y >= b.top - pad && y <= b.bottom + pad) { hit = sh; break }
+            }
+            if (e == 0) { c.fromId = hit?.id ?: 0L; if (hit == null) c.fromSide = -1 } else { c.toId = hit?.id ?: 0L; if (hit == null) c.toSide = -1 }
+        }
+    }
+
+    /** Screen positions of the four blue "add connected copy" arrows (right, bottom, left, top). */
+    private fun addArrows(sh: Shape): FloatArray {
+        val r = RectF(sh.bounds()); m.mapRect(r)
+        val g = 30 * d
+        return floatArrayOf(r.right + g, r.centerY(), r.centerX(), r.bottom + 36 * d + 40 * d, r.left - g, r.centerY(), r.centerX(), r.top - g)
+    }
+
+    /** A copy of the shape that shows its handles, [side] of it, joined to it by a connector (a flow chart in two taps). */
+    private fun addConnected(side: Int) {
+        val st = editStroke ?: return; val sh = editShape ?: return
+        val b = sh.bounds(); val gap = 90f
+        val copy = sh.copy(); copy.id = Shape.newId()
+        copy.translate(when (side) { 0 -> b.width() + gap; 2 -> -(b.width() + gap); else -> 0f },
+            when (side) { 1 -> b.height() + gap; 3 -> -(b.height() + gap); else -> 0f })
+        val nst = strokeOf(copy, st.brush, pressureOf(st)) ?: return
+        val conn = connectorStyle().copy() as LineShape
+        conn.id = Shape.newId(); conn.fromId = sh.id; conn.toId = copy.id; conn.head = 0f
+        route(conn, sh, copy)
+        val cst = strokeOf(conn, st.brush, pressureOf(st)) ?: return
+        strokes.add(nst); strokes.add(cst); shapes[nst] = copy.copy(); shapes[cst] = conn.copy()
+        growPagesFor(listOf(nst, cst)); push(Act.Edit(emptyList(), listOf(nst, cst)))
+        bringIntoView(boundsOf(nst))
+        editStroke = nst; editShape = copy
+        performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        layer.invalidate()
+    }
 
     // ================= persistence =================
     /** True when strokes changed since the last load / markSaved(). */
@@ -748,6 +854,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     private var dragStroke: Stroke? = null           // non-null while an edit drag runs
     private var dragIdx = -1
     private var dragChanged = false
+    private val dragConnBefore = HashMap<Int, Stroke>()
     private var editPointer = -1
     private var preview: Stroke? = null
     /** Smart guides while dragging: page segments x1,y1,x2,y2, and a magnet ring. */
@@ -807,6 +914,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         val sh = live ?: return
         if (sh is LineShape && kotlin.math.hypot(sh.x2 - sh.x1, sh.y2 - sh.y1) < 10 * u) { cancelLive(); return }   // a tap, not a line
         live = null; preview = null; guides.clear(); magnet = null; dragH = NO_DRAG
+        if (sh is LineShape) attachEnds(sh, intArrayOf(0, 1))
         val st = strokeOf(sh, strokeBrush ?: brush(), livePressure)
         if (st != null) {
             strokes.add(st); shapes[st] = sh.copy()
@@ -854,6 +962,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         }
         if (action == MotionEvent.ACTION_DOWN && editShape != null) {
             val h = hitTest(e.x, e.y)
+            if (h <= ADD_0) { addConnected(ADD_0 - h); pickSwallow = true; return true }
             if (h != NO_DRAG) { editPointer = e.getPointerId(0); editBegin(h, e.x, e.y); return true }
             exitEdit()
         }
@@ -873,6 +982,10 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         var best = NO_DRAG; var bd = 26 * d
         for (k in 0 until hs.size / 2) { val dd = kotlin.math.hypot(hs[2 * k] - sx, hs[2 * k + 1] - sy); if (dd < bd) { bd = dd; best = k } }
         if (best != NO_DRAG) return best
+        if (sh.closed && live == null) {
+            val a = addArrows(sh)
+            for (k in 0 until 4) if (kotlin.math.hypot(a[2 * k] - sx, a[2 * k + 1] - sy) < 20 * d) return ADD_0 - k
+        }
         if (sh.rotatable) { val r = rotHandle(sh); if (kotlin.math.hypot(r[0] - sx, r[1] - sy) < 26 * d) return ROTATE }
         val o = screen(sh.outline(6f))
         var i = 0
@@ -914,19 +1027,34 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             else -> dragHandle(sh, dragH, w[0] + dragOffX, w[1] + dragOffY)
         }
         val st = strokeOf(sh, from.brush, pressureOf(from)) ?: return
+        val prevSt = editStroke
         if (dragIdx in strokes.indices) strokes[dragIdx] = st
         editStroke = st; editShape = sh; dragChanged = true
+        // Connectors follow while dragging; the strokes they had before go into the drag's undo step.
+        shapes[st] = sh.copy()
+        if (prevSt !== from && prevSt !== st) shapes.remove(prevSt)
+        if (sh !is LineShape) for ((k, old, _) in rerouteConnectors()) if (k !in dragConnBefore) dragConnBefore[k] = old
+        editStroke = st; editShape = sh
         layer.invalidate()
     }
 
     private fun editEnd() {
         val from = dragStroke
         if (from != null && dragChanged) {
-            val st = editStroke!!
-            shapes[st] = editShape!!.copy()
-            push(Act.Edit(listOf(from to dragIdx), listOf(st)))
+            var st = editStroke!!
+            val sh = editShape!!
+            // A connector end dragged onto a shape attaches to it; dragged off, it comes loose.
+            if (sh is LineShape && (dragH == 0 || dragH == 1)) {
+                attachEnds(sh, intArrayOf(dragH))
+                val k = strokes.indexOf(st)
+                if (k >= 0) strokeOf(sh, st.brush, pressureOf(st))?.let { n -> strokes[k] = n; st = n; editStroke = n }
+            }
+            shapes[st] = sh.copy()
+            val edit = Act.Edit(listOf(from to dragIdx), listOf(st))
+            push(if (dragConnBefore.isEmpty()) edit else Act.Group(listOf(edit, connEdit(dragConnBefore.map { it.key to it.value }))))
             growPagesFor(listOf(st))
         }
+        dragConnBefore.clear()
         dragStroke = null; dragBase = null; dragH = NO_DRAG; dragChanged = false; editPointer = -1
         guides.clear(); magnet = null
         layer.invalidate()
@@ -1587,9 +1715,13 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
 
     fun duplicateSelection() {
         val off = 40f
+        val idMap = HashMap<Long, Long>()
         val copies = selection.map { st ->
-            transformed(st, 0f, 0f, 1f, off, off).also { n -> shapes[st]?.let { shapes[n] = it.copy().apply { translate(off, off) } } }
+            transformed(st, 0f, 0f, 1f, off, off).also { n -> shapes[st]?.let { shapes[n] = it.copy().apply {
+                translate(off, off); val nid = Shape.newId(); idMap[id] = nid; id = nid } } }
         }
+        // Copied connectors join the copies of their shapes; an end whose shape was not copied comes loose.
+        for (n in copies) (shapes[n] as? LineShape)?.let { c -> c.fromId = idMap[c.fromId] ?: 0L; c.toId = idMap[c.toId] ?: 0L }
         strokes.addAll(copies); growPagesFor(copies)
         val itemsBefore = if (selItems.isNotEmpty()) snapshotItems() else null
         val itemCopies = selItems.map { it.copy(java.util.UUID.randomUUID().toString()).apply { cx += off; cy += off } }
@@ -1637,6 +1769,10 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         private val rotIcon = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; color = ICON; strokeWidth = 1.8f * d; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
+        private val addFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ACCENT }
+        private val addIcon = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 2f * d; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
         private val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE61C1F26.toInt() }
         private val pillText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 13 * d; textAlign = Paint.Align.CENTER }
         private val tmpPath = android.graphics.Path()
@@ -1672,6 +1808,18 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 val r = if (sh is RectShape && k >= 4) 5.5f * d else 7f * d
                 if (k == dragH) c.drawCircle(hs[2 * k], hs[2 * k + 1], r + 1.5f * d, hActive)
                 else { c.drawCircle(hs[2 * k], hs[2 * k + 1], r, hFill); c.drawCircle(hs[2 * k], hs[2 * k + 1], r, hEdge) }
+            }
+            if (live == null && sh.closed && dragStroke == null) {   // blue arrows: add a connected copy on that side
+                val a = addArrows(sh)
+                for (k in 0 until 4) {
+                    val x = a[2 * k]; val y = a[2 * k + 1]
+                    c.drawCircle(x, y, 12 * d, addFill)
+                    val ang = k * 90f
+                    c.save(); c.rotate(ang, x, y)
+                    tmpPath.reset(); tmpPath.moveTo(x - 5 * d, y); tmpPath.lineTo(x + 5 * d, y)
+                    tmpPath.moveTo(x + 1 * d, y - 4 * d); tmpPath.lineTo(x + 5 * d, y); tmpPath.lineTo(x + 1 * d, y + 4 * d)
+                    c.drawPath(tmpPath, addIcon); c.restore()
+                }
             }
             if (live == null && sh.rotatable) {   // rotate handle under the shape
                 val r = rotHandle(sh)

@@ -221,6 +221,7 @@ class MainActivity : Activity() {
         meta.opened = System.currentTimeMillis(); store.saveMeta(meta)
 
         canvas.onHistoryChanged = { refreshHistory(); scheduleAutosave() }
+        canvas.connectorStyle = { connectorStyle() }
         pageChip.text = "עמוד 1 מתוך ${canvas.pages}"
         // Posted: this can fire during a layout pass, where a text change would not re-measure the chip.
         canvas.onPageChanged = { cur, total ->
@@ -879,6 +880,9 @@ class MainActivity : Activity() {
     }
 
     // ---- line / arrow tool (lessons 2026-12): kind + the mark at each end; a pen drag draws it ----
+    /** New connectors (the blue arrows) use the line tool's ends; a straight kind becomes an elbow when bent. */
+    private fun connectorStyle() = lineStyle()
+
     private fun lineStyle() = LineShape(0f, 0f, 0f, 0f, kind = prefs.int("line.kind", LineKind.STRAIGHT),
         startEnd = prefs.int("line.se", LineEnd.NONE), endEnd = prefs.int("line.ee", LineEnd.ARROW))
 
