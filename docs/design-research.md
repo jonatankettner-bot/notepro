@@ -318,6 +318,136 @@ phone, 2025-08). Text only, layout only.
 5. `>` more tools: ruler (most useful for a chemistry student), tape (exam practice), laser pointer.
 6. Toolbox dialog to reorder / hide tools; tap-to-hide toolbar option.
 
+
+## Round 4: hands-on review on the owner's tablet (adb, 2026-12-07)
+Explored the real app on the owner's Galaxy Tab S10 Ultra (SM-X920, Android 16, 2960x1848 landscape,
+280 dpi so **1 dp = 1.75 px**) over USB with adb: screenshots, taps and accessibility dumps (exact labels and
+bounds). Notability for Android **1.14.10** (build 1140010). Nothing was written, deleted or changed in the
+owner's notes. Text only (no screenshots in this public repo); structure and behaviour only, not icons,
+colours or branding. Sizes below are measured, in dp. This round corrects older notes where they differ.
+
+### Editor chrome (Android tablet, as installed)
+- **No title in the editor.** Top-start corner: only a floating back button (48 dp card, 24 dp from the
+  edges). The note title appears only as a row inside the `⋮` menu (title + "Last synced …", with `>`).
+- Status and navigation bars are hidden in note view (settings in Appearance), so the pill sits ~40 dp from
+  the screen top.
+- **Tool pill**, top centre, buttons 48 x 48 dp, order: Pen, Calligraphy, Pencil, Highlighter, Eraser,
+  Select, Media (`+`), Shape, Stickies, a thin divider, Text (`Tt`), `>` More tools. No mic in the main set.
+  The selected tool's icon turns accent-coloured (no filled background on this version).
+- **Style tray** = a second 48 dp row attached under the pill inside the same card, with a thin divider line
+  between the rows and vertical dividers between groups. Tapping the selected tool again toggles the tray.
+  **The open/closed state persists when switching tools**: with the tray open, tapping another tool shows
+  that tool's tray straight away.
+- **Right rail**: 48 dp wide floating card, 24 dp from the right edge: Learn, Pages, Undo, Redo, Share, `⋮`.
+  Undo/redo are greyed when there is nothing to undo.
+- **Page counter**: a small chip at the bottom right, beside the rail, "1 of 3".
+- When a side panel (Pages or Learn, ~322 dp wide, full height, on the right) opens, the rail moves to the
+  panel's left edge and **the tool pill re-centres in the space that is left**.
+
+### Style tray per tool (left to right)
+- **Pen**: current colour (filled, with a small `v`; tap = colour popover), 2 more colours, `+` add colour |
+  3 widths (steps 2, 3, 5 **of 12**) | stroke-style button (`~ v`).
+- **Calligraphy**: stroke-style button **first** ("Calligraphy"), then colours and `+` | 3 widths of 12.
+- **Pencil**: colours and `+` | 3 widths **of 8** | a stabilization button (no stroke-style button).
+- **Highlighter**: own colour set (yellow, lime, magenta by default) and `+` | 3 widths of 12 | stroke style.
+- **Eraser**: 3 sizes (6, 8, 10 of 12) | chips **Whole** / **Partial**.
+- **Select**: chips **Box** (rectangle) / **Free** (lasso). Nothing else.
+- **Shape**: Line, Square, Circle, Triangle, Star, Rhombus, 6-sided polygon | No fill | Stroke colour.
+- **Text**: no tray until a text box exists.
+- **Stickies**: no tray; opens a floating side card "Sticky Notes": close `×`, 6 colour squares
+  (Yellow, Orange, Pink, Teal, Green, Purple), the selected colour's name with a "Select" link, then the
+  sticky's paper: Plain (wide) and a grid of Rule half/single/double/triple spacing, Grid half/single/double….
+
+### Popovers from the tray (all bubble popovers with an arrow pointing at their button)
+- **Colours** (tap the current colour): header "Colors" with eyedropper and colour-wheel buttons; first row =
+  clock icon + 7 recent colours; divider; palette 2 rows x 8; 4 page dots (swipe between palette pages);
+  selected swatch has a ring.
+- **Width** (tap the selected width): "Width: 3" and a slider with one detent dot per step (12 or 8).
+- **Stroke style** (`~ v`): 2 x 2 cards Variable / Fixed / Dashed / Dotted (selected card outlined);
+  "Effects": Rainbow / Glitter wide cards; divider; "Stabilization" with value (0.3), slider and an icon button.
+
+### More tools (`>`)
+The pill **swaps its contents** (it does not grow): Pointer, Text, Record, Laser, Zoom, Review, Ruler,
+Settings, and `<` Hide tools to swap back.
+**Edit Toolbox** (Settings): centred dialog "Edit Toolbox" with `×`; a Notes / Whiteboards segmented switch;
+"Toolbox" list, each row: hide (`−`), icon, name, **Duplicate** (only for ink tools: pen, calligraphy,
+pencil, highlighter, eraser), drag handle to reorder. Hidden tools go to a list below.
+
+### Media `+` menu
+From your files, From your photos, Take a photo, Scan documents, Giphy, Add Sticker, Sticky Notes,
+Math (LaTeX). Items have a leading icon.
+
+### Rail `⋮` menu
+Quick export ("PDF, all pages" as a subtitle), Export options | Template settings, Save as template,
+**View settings** (expands inline with toggles: Single page, Content matches theme, Status bar),
+Start study session, Comments, note title + "Last synced …" `>`, Version history, App settings |
+Disconnect stylus. Each item has a trailing icon; groups are separated by dividers.
+
+### Share dialog (rail)
+Centred card: Share "<title>"; segmented Export / Gallery; "Share a link, a PDF, a note or an image.";
+chips Link / PDF / Note / JPG / PNG; "Link sharing" switch; checkbox "Anyone with a link can edit";
+Cancel / Share link.
+
+### Templates dialog (`⋮` → Template settings)
+- Centred card ~765 x 640 dp over a dimmed editor: "Templates" + `×`; segmented Preset / Gallery /
+  My Templates; an "Edit note cover" row with `>`; "Go to:" chips (Notepads, Academic, Creative, Planning,
+  Self care) that scroll the list; section "Basic Templates": Plain, Rule, Grid, Dots as tall cards
+  (name under the preview, star = favourite at top-end, "Current" badge at top-start with an accent outline,
+  `⋮` options at bottom-end → Edit / Set as default); then "Notepads": College Rule, Cornell Note,
+  Engineering Grid, Hexagonal Grid … (horizontal row). Footer: Cancel (text) and Save (filled).
+- **Edit** opens a "Template settings" sub-page in the same card (back arrow): preview card, Background
+  colour (swatch), Size (Letter), Orientation (Portrait), and the spacing slider ("Grid spacing: 2").
+  So size, orientation, colour and spacing live per template, not on the first page of the dialog.
+
+### Pages panel (rail → Pages)
+Header "Pages", search, `⋮` (→ Select), `×`. Chips: All / Bookmarks / Notes / **Outline** (new).
+One column of page thumbnails; each has a bookmark ribbon button at top-start and `⋮` at top-end, and its
+number underneath; the current page is outlined in the accent colour. Page `⋮`: Add page, Cut, Copy,
+Duplicate, Create Template, Add Note Cover, Clear Page, Delete.
+**Learn** panel: same frame; empty state "No study materials, yet!" with one line of explanation.
+
+### Library
+- Sidebar ~316 dp wide, rows 48 dp: Home, Notes (with a note count at the end), Gallery, Shared with me;
+  divider; "Folders" with `+`; folders with a coloured dot. Selected row = rounded grey highlight.
+- **Home**: icon + date ("Monday, December 7"), a row of 4 quick-action buttons (Create whiteboard,
+  Upload flashcards, Record a lecture, Import a file), a "Coming up" card (calendar), "Recent notes" cards.
+  Top-end: `⋮` (Home options) and the account avatar.
+- **Notes**: full-width search field + avatar; tabs All Notes / Recent / Favorites / Unfiled with an underline
+  indicator; "Modified Date ↑" sort button (menu: Name, Created Date, Modified Date | Oldest to Newest,
+  Newest to Oldest) and a list/grid toggle at the end.
+- Note card ~312 x 413 dp, 16 dp gaps: title + `⋮` on top, page preview, footer = date and a folder chip
+  ("Unfiled"). Card `⋮`: Rename, Favorite, Duplicate, Export, Export Options, Add Note Cover |
+  Open in New Window, Sort to Folder, Report Problem With Note | Delete (menu items have leading icons).
+- **FAB** 64 dp, bottom-end. Tap: labelled pill buttons stack upward, right-aligned: Import, Bulk import,
+  Templates, Document Scan, Whiteboard, and **Create Note** (the only filled one, just above the FAB).
+- Folder long-press: Insert folder | Edit, Rename | Delete.
+
+### Settings (avatar → Settings)
+- **Two-pane**: list on the start side (~388 dp): Account, Manage Subscription, Calendars, AI Customization,
+  Appearance, Note Editor, About, Help, Recently Deleted; app version at the bottom. Detail on the right.
+  Sub-pages (e.g. Note Editor → Gestures) replace the detail pane with a centred title and a back arrow.
+- Appearance: Match system appearance, Content matches theme, Keep device awake, Hide status bar in note
+  view, Hide navigation bar in note view; "Themes" grid of cards (Core Light, Core Dark, Dark Blue,
+  Jet Black, Spring, Summer, Fall, Winter, …).
+- Note Editor: "Document defaults" (Note title, Template, Text box paper); "More options": Typing,
+  Handwriting & drawing, Gestures.
+- Handwriting & drawing: Language, Straight lines, Shapes detection, Auto-deselect eraser, Stabilization
+  (0.3); each row has a one-line explanation under its name.
+- Gestures: Undo/redo as a radio list (2 finger tap / 2 finger double tap / 3 finger swipe / None),
+  Focus mode (4 finger tap / None), "Stylus side button" (info: on Samsung the S Pen button opens Quick Tools),
+  Zoom View (tap and hold), Stylus: Draw with fingers, Swipe to switch tools.
+- Typing: Font (Inter), Size `−` 14 `+`, Style B / I / U, Line spacing 1.0, Colour; Tap anywhere.
+
+### What this suggests for NotePro (to decide with the owner)
+1. Keep the tray's open/closed state when switching tools; second tap on the selected tool toggles it.
+2. When the Pages panel opens, move the rail to its edge and re-centre the pill in the remaining space.
+3. Put the page counter chip beside the rail, bottom-end (mirrored in RTL).
+4. Template dialog: per-template "Edit" sub-page (paper colour, size, orientation, spacing slider) instead of
+   putting everything on the first page; "Current" badge + favourite star on cards.
+5. Library FAB: labelled pills stacking upward, with "new note" as the only filled one.
+6. Settings: two-pane layout on the tablet; one-line explanation under every switch.
+7. Note title: Notability hides it in the editor; we keep ours visible (the owner asked for title + back).
+
 ## Sources
 - https://intercom.help/notability/en-us/articles/16299999-getting-started-with-notability-on-android
 - https://intercom.help/notability/en-us/articles/16300068-customize-your-toolbox
@@ -341,3 +471,4 @@ phone, 2025-08). Text only, layout only.
   - YJNQ54Plnbs "Notability Beginner Guide 2026"
   - PgkbJ6Y41Ro "How to Customize and Hide Tools in Notability"
 - Round 3 videos (2026-11-28): mUyzQaxaEvE, YQIVLVWuOFU, DGu_1LlPhM4, 7iTtWkYrpJQ, mnSwh6rOLm8.
+- Round 4 (2026-12-07): hands-on review of Notability for Android 1.14.10 on the owner's tablet over adb.
