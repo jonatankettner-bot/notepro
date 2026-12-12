@@ -35,8 +35,8 @@ import java.util.UUID
 private val FOLDER_COLORS = intArrayOf(
     0xFF2B59C3.toInt(), 0xFF178A43.toInt(), 0xFFD62F2F.toInt(), 0xFFE07A10.toInt(),
     0xFF7B3FE4.toInt(), 0xFF0EA5E9.toInt(), 0xFFEC4899.toInt(), 0xFF6B7280.toInt())
-private const val SIDEBAR_BG = 0xFFF4F6F9.toInt()
-private const val DESK_BG = 0xFFFFFFFF.toInt()
+private const val SIDEBAR_BG = BG_PANEL
+private const val DESK_BG = CARD
 private const val REQ_PDF_NOTE = 51
 
 /**
@@ -45,7 +45,7 @@ private const val REQ_PDF_NOTE = 51
  */
 class LibraryActivity : Activity() {
     private sealed class Section {
-        object All : Section(); object Favorites : Section(); object Recent : Section(); object Unfiled : Section()
+        object Home : Section(); object All : Section(); object Favorites : Section(); object Recent : Section(); object Unfiled : Section()
         class InFolder(val id: String) : Section()
     }
 
@@ -130,10 +130,9 @@ class LibraryActivity : Activity() {
     private fun buildSidebar() {
         sideList.removeAllViews()
         val all = store.notes()
-        sideList.addView(navRow("כל ההערות", null, section is Section.All, R.drawable.ic_notes, all.size) { go(Section.All) })
-        sideList.addView(navRow("אחרונות", null, section is Section.Recent, R.drawable.ic_recent) { go(Section.Recent) })
-        sideList.addView(navRow("מועדפים", null, section is Section.Favorites, R.drawable.ic_star, all.count { it.favorite }) { go(Section.Favorites) })
-        sideList.addView(navRow("ללא תיקייה", null, section is Section.Unfiled, R.drawable.ic_inbox) { go(Section.Unfiled) })
+        // UI round 1 (2026-12-12): Home, and Notes with its own tabs (all / recent / favourites / unfiled) in the page.
+        sideList.addView(navRow("בית", null, section is Section.Home, R.drawable.ic_recent) { go(Section.Home) })
+        sideList.addView(navRow("הערות", null, inNotes(), R.drawable.ic_notes, all.size) { go(Section.All) })
 
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         header.addView(TextView(this).apply { text = "תיקיות"; textSize = 13f; setTextColor(SUB); setPaddingRelative(dp(10), 0, 0, 0) },
@@ -254,9 +253,18 @@ class LibraryActivity : Activity() {
     }
 
     // ================= content =================
+    private fun inNotes() = section is Section.All || section is Section.Recent || section is Section.Favorites || section is Section.Unfiled
+    private lateinit var tabsRow: LinearLayout
+    private lateinit var toolsRow: LinearLayout
+    private lateinit var homeView: ScrollView
+    private lateinit var homeCol: LinearLayout
+    private val libPrefs by lazy { Prefs(this) }
+    private val listMode get() = libPrefs.str("lib.view", "grid") == "list"
+    private val sortKey get() = libPrefs.str("lib.sort", "modified")
+
     private fun content(): View {
         val frame = FrameLayout(this)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(18), dp(24), 0) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(28), dp(18), dp(28), 0) }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         heading = TextView(this).apply {
@@ -267,34 +275,64 @@ class LibraryActivity : Activity() {
         titles.addView(heading); titles.addView(countLine)
         top.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         updateChip = TextView(this).apply {
-            textSize = 13f; setTextColor(Color.WHITE); background = rounded(ACCENT, 16f)
+            textSize = 13f; setTextColor(Color.WHITE); background = rounded(ACCENT, R_SMALL)
             setPadding(dp(12), dp(6), dp(12), dp(6)); visibility = View.GONE
             setOnClickListener { pending?.let { rel -> Updater.install(this@LibraryActivity, rel) { msg -> text = msg } } }
         }
-        top.addView(updateChip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(12) })
+        top.addView(updateChip, LinearLayout.LayoutParams(-2, -2))
+        col.addView(top)
+
+        // Full-width search.
         val search = EditText(this).apply {
             hint = "חיפוש הערות"; textSize = 15f; isSingleLine = true; textDirection = View.TEXT_DIRECTION_RTL
-            background = rounded(SIDEBAR_BG, 12f); setPadding(dp(12), dp(10), dp(12), dp(10))
-            setHintTextColor(0xFF9AA1AC.toInt())
+            background = rounded(BG, R_POP).apply { setStroke(1, LINE) }; setPadding(dp(14), dp(11), dp(14), dp(11))
+            setHintTextColor(0xFF9AA1AC.toInt()); setTextColor(INK)
             val mag = getDrawable(R.drawable.ic_search)!!.mutate().apply { setTint(SUB); setBounds(0, 0, dp(20), dp(20)) }
-            setCompoundDrawablesRelative(mag, null, null, null); compoundDrawablePadding = dp(8)
+            setCompoundDrawablesRelative(mag, null, null, null); compoundDrawablePadding = dp(10)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: Editable?) { query = s.toString().trim(); refreshNotes() }
+                override fun afterTextChanged(s: Editable?) { query = s.toString().trim(); if (section is Section.Home && query.isNotEmpty()) section = Section.All; refreshNotes() }
             })
         }
-        top.addView(search, LinearLayout.LayoutParams(dp(260), -2))
-        col.addView(top)
+        col.addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+
+        // Tabs (in Notes) on the start side; sort, import and grid / list on the end side.
+        toolsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        tabsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+        toolsRow.addView(tabsRow, LinearLayout.LayoutParams(0, dp(44), 1f))
+        val sortBtn = TextView(this).apply {
+            textSize = 13.5f; setTextColor(ICON); gravity = Gravity.CENTER; setPadding(dp(10), 0, dp(10), 0)
+            background = pressable(this@LibraryActivity, R_SMALL)
+        }
+        fun sortLabel() { sortBtn.text = "מיון: " + when (sortKey) { "opened" -> "נפתחו"; "title" -> "שם"; else -> "עודכנו" } + " ▾" }
+        sortLabel()
+        sortBtn.setOnClickListener { v ->
+            showMenu(v, listOf("modified" to "עודכנו לאחרונה", "opened" to "נפתחו לאחרונה", "title" to "שם (א–ת)").map { (k, l) ->
+                MenuItem(l, checked = sortKey == k) { libPrefs.putStr("lib.sort", k); sortLabel(); refreshNotes() } }, minWidthDp = 190)
+        }
+        toolsRow.addView(sortBtn, LinearLayout.LayoutParams(-2, dp(36)))
+        val viewBtn = ImageButton(this).apply {
+            background = pressable(this@LibraryActivity, R_SMALL); contentDescription = "רשת / רשימה"
+        }
+        fun viewIcon() { viewBtn.setImageDrawable(GlyphDrawable(if (listMode) Glyph.PAPER else Glyph.GROUP, ICON)) }
+        viewIcon()
+        viewBtn.setOnClickListener { libPrefs.putStr("lib.view", if (listMode) "grid" else "list"); viewIcon(); applyViewMode(); refreshNotes() }
+        toolsRow.addView(viewBtn, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(4) })
+        col.addView(toolsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        col.addView(View(this).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(-1, 1))
 
         grid = GridView(this).apply {
-            numColumns = GridView.AUTO_FIT; columnWidth = dp(172); stretchMode = GridView.STRETCH_COLUMN_WIDTH
-            horizontalSpacing = dp(22); verticalSpacing = dp(26); clipToPadding = false
-            setPadding(dp(4), dp(22), dp(4), dp(110)); selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            clipToPadding = false
+            selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
             adapter = this@LibraryActivity.adapter
             setOnItemClickListener { _, _, pos, _ -> open(shown[pos]) }
         }
+        applyViewMode()
         col.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
+        homeCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(18), 0, dp(110)) }
+        homeView = ScrollView(this).apply { addView(homeCol); visibility = View.GONE }
+        col.addView(homeView, LinearLayout.LayoutParams(-1, 0, 1f))
         frame.addView(col, FrameLayout.LayoutParams(-1, -1))
 
         // Empty state: big page icon, a line of text and a direct "new note" button.
@@ -321,31 +359,22 @@ class LibraryActivity : Activity() {
         }
         frame.addView(empty, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
-        // Split button: the main part creates a note at once; the arrow opens the other ways to start one.
-        val fab = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = rounded(ACCENT, 28f); elevation = 8 * d
-        }
-        val main = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = pressable(this@LibraryActivity, 28f); setPadding(dp(18), dp(14), dp(16), dp(14))
+        // Round + (UI round 1): a tap starts a note at once; a long press (or the ▾ chip) offers the other ways.
+        val fab = FrameLayout(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ACCENT) }; elevation = ELEV_FLOAT * d
+            foreground = pressable(this@LibraryActivity, 32f); contentDescription = "הערה חדשה"
             addView(ImageView(this@LibraryActivity).apply { setImageResource(R.drawable.ic_add); imageTintList = ColorStateList.valueOf(Color.WHITE) },
-                LinearLayout.LayoutParams(dp(22), dp(22)))
-            addView(TextView(this@LibraryActivity).apply {
-                text = "הערה חדשה"; textSize = 16f; setTextColor(Color.WHITE)
-                typeface = Fonts.medium; setPaddingRelative(dp(8), 0, 0, 0)
-            })
+                FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
             setOnClickListener { newNote() }
+            setOnLongClickListener { fabMenu(it); true }
         }
-        fab.addView(main)
-        fab.addView(View(this).apply { setBackgroundColor(0x40FFFFFF) }, LinearLayout.LayoutParams(1, dp(26)))
-        val more = ImageButton(this).apply {
-            setImageResource(R.drawable.ic_expand_more); imageTintList = ColorStateList.valueOf(Color.WHITE)
-            background = pressable(this@LibraryActivity, 28f); contentDescription = "אפשרויות נוספות"
+        frame.addView(fab, FrameLayout.LayoutParams(dp(62), dp(62), Gravity.BOTTOM or Gravity.LEFT).apply { setMargins(dp(28), 0, dp(28), dp(28)) })
+        val more = TextView(this).apply {
+            text = "עוד ▾"; textSize = 13f; setTextColor(ACCENT); gravity = Gravity.CENTER; setPadding(dp(12), 0, dp(12), 0)
+            background = pressable(this@LibraryActivity, 16f, CARD); elevation = 2 * d
+            setOnClickListener { fabMenu(it) }
         }
-        more.setOnClickListener { fabMenu(more) }
-        fab.addView(more, LinearLayout.LayoutParams(dp(48), dp(50)))
-        frame.addView(fab, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.LEFT).apply { setMargins(dp(24), 0, dp(24), dp(24)) })
+        frame.addView(more, FrameLayout.LayoutParams(-2, dp(32), Gravity.BOTTOM or Gravity.LEFT).apply { setMargins(dp(100), 0, 0, dp(43)) })
         return frame
     }
 
@@ -394,17 +423,27 @@ class LibraryActivity : Activity() {
         buildSidebar()
         val all = store.notes()
         heading.text = when (val s = section) {
-            Section.All -> "כל ההערות"; Section.Favorites -> "מועדפים"; Section.Recent -> "אחרונות"; Section.Unfiled -> "ללא תיקייה"
+            Section.Home -> "בית"; Section.All, Section.Favorites, Section.Recent, Section.Unfiled -> "הערות"
             is Section.InFolder -> folders.find { it.id == s.id }?.name ?: "תיקייה"
         }
+        buildTabs()
+        val home = section is Section.Home
+        homeView.visibility = if (home) View.VISIBLE else View.GONE
+        grid.visibility = if (home) View.GONE else View.VISIBLE
+        toolsRow.visibility = if (home) View.GONE else View.VISIBLE
+        if (home) { buildHome(all); countLine.text = homeDate(); empty.visibility = View.GONE; return }
         var list = when (val s = section) {
-            Section.All -> all
+            Section.Home, Section.All -> all
             Section.Favorites -> all.filter { it.favorite }
             Section.Recent -> all.sortedByDescending { it.opened }.take(24)
             Section.Unfiled -> all.filter { it.folderId == null || folders.none { f -> f.id == it.folderId } }
             is Section.InFolder -> all.filter { it.folderId == s.id }
         }
-        if (section !is Section.Recent) list = list.sortedByDescending { it.modified }
+        if (section !is Section.Recent) list = when (sortKey) {
+            "opened" -> list.sortedByDescending { it.opened }
+            "title" -> list.sortedBy { it.title }
+            else -> list.sortedByDescending { it.modified }
+        }
         if (query.isNotEmpty()) list = list.filter { it.title.contains(query, ignoreCase = true) }
         shown = list
         adapter.notifyDataSetChanged()
@@ -427,6 +466,64 @@ class LibraryActivity : Activity() {
             section is Section.InFolder -> R.drawable.ic_folder; else -> R.drawable.ic_notes })
     }
 
+    private fun buildTabs() {
+        tabsRow.removeAllViews()
+        if (!inNotes()) return
+        for ((sec, label) in listOf(Section.All to "הכול", Section.Recent to "אחרונות", Section.Favorites to "מועדפים", Section.Unfiled to "ללא תיקייה")) {
+            val on = section == sec
+            val tab = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setOnClickListener { go(sec) } }
+            tab.addView(TextView(this).apply {
+                text = label; textSize = 15f; setTextColor(if (on) ACCENT else SUB); typeface = if (on) Fonts.medium else Fonts.regular
+                setPadding(dp(14), 0, dp(14), dp(8))
+            })
+            tab.addView(View(this).apply { background = rounded(if (on) ACCENT else Color.TRANSPARENT, 2f) }, LinearLayout.LayoutParams(-1, dp(3)))
+            tabsRow.addView(tab, LinearLayout.LayoutParams(-2, -2))
+        }
+    }
+
+    private fun homeDate() = SimpleDateFormat("EEEE, d בMMMM", Locale.forLanguageTag("he")).format(Date())
+
+    /** Home: quick actions and the notes opened most recently. */
+    private fun buildHome(all: List<NoteMeta>) {
+        homeCol.removeAllViews()
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun action(g: Glyph, title: String, sub: String, tint: Int, onClick: () -> Unit) {
+            val c = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = rounded(CARD, R_CARD).apply { setStroke(1, LINE) }; foreground = pressable(this@LibraryActivity, R_CARD)
+                setOnClickListener { onClick() }
+            }
+            c.addView(FrameLayout(this).apply {
+                background = rounded((tint and 0x00FFFFFF) or 0x1F000000, 10f)
+                addView(ImageView(this@LibraryActivity).apply { setImageDrawable(GlyphDrawable(g, tint)) }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(dp(40), dp(40)))
+            c.addView(TextView(this).apply { text = title; textSize = 15f; setTextColor(INK); typeface = Fonts.medium; setPadding(0, dp(10), 0, 0) })
+            c.addView(TextView(this).apply { text = sub; textSize = 12.5f; setTextColor(SUB) })
+            actions.addView(c, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(12) })
+        }
+        action(Glyph.NEW_NOTE, "הערה חדשה", "דף ריק בנייר שבחרת", ACCENT) { newNote() }
+        action(Glyph.IMPORT, "ייבוא מצגת", "PDF של הרצאה לכתיבה עליו", 0xFFE07A10.toInt()) { pickPdf() }
+        action(Glyph.TEMPLATE, "מתבנית", "שורות, משבצות, נקודות…", 0xFF178A43.toInt()) {
+            PaperDialog(this, NoteCanvasView.Paper.LINED, Color.WHITE) { p, c -> open(store.create(defaultTitle(), currentFolder(), p.name, c)) }.show()
+        }
+        action(Glyph.FOLDER_NEW, "תיקייה חדשה", "לקורס או לנושא", 0xFF7B3FE4.toInt()) { folderDialog(null, null) }
+        homeCol.addView(actions)
+        homeCol.addView(TextView(this).apply { text = "נפתחו לאחרונה"; textSize = 17f; setTextColor(INK); typeface = Fonts.medium; setPadding(dp(2), dp(28), 0, dp(10)) })
+        val recent = all.sortedByDescending { maxOf(it.opened, it.modified) }.take(8)
+        if (recent.isEmpty()) { homeCol.addView(TextView(this).apply { text = "עוד אין הערות. \"הערה חדשה\" למעלה מתחילה אחת."; textSize = 14f; setTextColor(SUB) }); return }
+        val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (n in recent) strip.addView(noteCard(n, compact = true), LinearLayout.LayoutParams(dp(190), -2).apply { marginEnd = dp(16) })
+        homeCol.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; setPadding(dp(2), dp(2), dp(2), dp(8)); addView(strip) })
+    }
+
+    private fun applyViewMode() {
+        if (listMode) grid.apply { numColumns = 1; verticalSpacing = dp(2); horizontalSpacing = 0; setPadding(0, dp(10), 0, dp(110)) }
+        else grid.apply {
+            numColumns = GridView.AUTO_FIT; columnWidth = dp(210); stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            horizontalSpacing = dp(20); verticalSpacing = dp(22); setPadding(dp(2), dp(20), dp(2), dp(110))
+        }
+    }
+
     // ================= cards =================
     private val dateFmt = SimpleDateFormat("d בMMM yyyy", Locale.forLanguageTag("he"))
 
@@ -434,51 +531,89 @@ class LibraryActivity : Activity() {
         override fun getCount() = shown.size
         override fun getItem(p: Int) = shown[p]
         override fun getItemId(p: Int) = p.toLong()
-        override fun getView(pos: Int, convert: View?, parent: ViewGroup?): View {
-            val n = shown[pos]
-            val card = LinearLayout(this@LibraryActivity).apply { orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL }
-            // The thumbnail keeps the page's A4 shape (it used to sit letterboxed in a fixed-height box).
-            val thumb = AspectImageView(this@LibraryActivity, NoteCanvasView.PAGE_H / NoteCanvasView.PAGE_W).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                background = rounded(Color.WHITE, 10f).apply { setStroke(dp(1), LINE) }
-                setPadding(dp(1), dp(1), dp(1), dp(1)); clipToOutline = true; elevation = 3 * d
-                val bmp = store.thumbnail(n.id)
-                if (bmp != null) setImageBitmap(bmp) else setImageDrawable(rounded(if (n.paperColor != -1) n.paperColor else Color.WHITE, 10f))
-            }
-            val thumbBox = FrameLayout(this@LibraryActivity).apply { setPadding(dp(2), dp(2), dp(2), dp(4)) }
-            thumbBox.addView(thumb, FrameLayout.LayoutParams(-1, -2))
-            if (n.favorite) thumbBox.addView(ImageView(this@LibraryActivity).apply {
-                setImageResource(R.drawable.ic_star); imageTintList = ColorStateList.valueOf(0xFFE0A100.toInt())
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xF2FFFFFF.toInt()) }
-                setPadding(dp(5), dp(5), dp(5), dp(5)); elevation = 4 * d
-            }, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.RIGHT).apply { setMargins(0, dp(8), dp(8), 0) })
-            card.addView(thumbBox, LinearLayout.LayoutParams(-1, -2))
-            val row = LinearLayout(this@LibraryActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
-            val texts = LinearLayout(this@LibraryActivity).apply { orientation = LinearLayout.VERTICAL }
-            texts.addView(TextView(this@LibraryActivity).apply {
-                text = n.title; textSize = 15f; setTextColor(INK); maxLines = 2
-                typeface = Fonts.medium
-                ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            })
-            texts.addView(TextView(this@LibraryActivity).apply {
-                text = relativeDate(n.modified); textSize = 12f; setTextColor(SUB); textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            })
-            folders.find { it.id == n.folderId }?.let { f ->
-                texts.addView(TextView(this@LibraryActivity).apply {
-                    text = (if (f.emoji.isNotEmpty()) f.emoji + " " else "") + f.name; textSize = 11f; setTextColor(f.color)
-                    background = rounded((f.color and 0x00FFFFFF) or 0x1F000000, 8f); setPadding(dp(8), dp(2), dp(8), dp(2))
-                }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
-            }
-            row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-            val more = ImageButton(this@LibraryActivity).apply {
-                setImageResource(R.drawable.ic_more_vert); imageTintList = ColorStateList.valueOf(SUB)
-                background = null; isFocusable = false
-            }
-            more.setOnClickListener { cardMenu(more, n) }
-            row.addView(more, LinearLayout.LayoutParams(dp(36), dp(36)))
-            card.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-            return card
+        override fun getView(pos: Int, convert: View?, parent: ViewGroup?): View =
+            if (listMode) noteRow(shown[pos]) else noteCard(shown[pos], compact = false)
+    }
+
+    private fun folderChip(n: NoteMeta): TextView? = folders.find { it.id == n.folderId }?.let { f ->
+        TextView(this).apply {
+            text = (if (f.emoji.isNotEmpty()) f.emoji + " " else "") + f.name; textSize = 11.5f; setTextColor(f.color); maxLines = 1
+            background = rounded((f.color and 0x00FFFFFF) or 0x1A000000, 6f); setPadding(dp(8), dp(2), dp(8), dp(2))
         }
+    }
+
+    private fun thumbView(n: NoteMeta, ratio: Float) = AspectImageView(this, ratio).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        val bmp = store.thumbnail(n.id)
+        if (bmp != null) { setImageBitmap(bmp); imageMatrix = android.graphics.Matrix() } else setImageDrawable(rounded(if (n.paperColor != -1) n.paperColor else Color.WHITE, 0f))
+        // top of the page, cropped to the card's shape
+        scaleType = ImageView.ScaleType.MATRIX
+        addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
+            val dr = (v as ImageView).drawable ?: return@addOnLayoutChangeListener
+            val k = (r - l).toFloat() / dr.intrinsicWidth.coerceAtLeast(1)
+            v.imageMatrix = android.graphics.Matrix().apply { setScale(k, k) }
+        }
+    }
+
+    /**
+     * A note card (UI round 1, 2026-12-12): title and ⋮ on top, the top of the first page, then date and folder;
+     * framed with a hairline and a soft shadow.
+     */
+    private fun noteCard(n: NoteMeta, compact: Boolean): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL
+            background = rounded(CARD, R_CARD).apply { setStroke(1, LINE) }; elevation = 1.5f * d
+            clipToOutline = true
+            if (compact) { setOnClickListener { open(n) } }
+        }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(6), dp(2), dp(6)) }
+        if (n.favorite) head.addView(ImageView(this).apply { setImageDrawable(GlyphDrawable(Glyph.STAR, 0xFFE0A100.toInt())) },
+            LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(6) })
+        head.addView(TextView(this).apply {
+            text = n.title; textSize = 15f; setTextColor(INK); maxLines = 1; typeface = Fonts.medium
+            ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        val more = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_more_vert); imageTintList = ColorStateList.valueOf(SUB)
+            background = pressable(this@LibraryActivity, R_SMALL); isFocusable = false; contentDescription = "אפשרויות"
+        }
+        more.setOnClickListener { cardMenu(more, n) }
+        head.addView(more, LinearLayout.LayoutParams(dp(36), dp(36)))
+        card.addView(head)
+        card.addView(View(this).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(-1, 1))
+        card.addView(thumbView(n, if (compact) 0.85f else 1.0f), LinearLayout.LayoutParams(-1, -2))
+        card.addView(View(this).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(-1, 1))
+        val foot = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(9)) }
+        foot.addView(TextView(this).apply { text = relativeDate(n.modified); textSize = 12f; setTextColor(SUB) }, LinearLayout.LayoutParams(0, -2, 1f))
+        folderChip(n)?.let { foot.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) }) }
+        card.addView(foot)
+        return FrameLayout(this).apply { setPadding(dp(1), dp(1), dp(1), dp(3)); addView(card) }
+    }
+
+    /** List view row: small page picture, title, date, folder, ⋮. */
+    private fun noteRow(n: NoteMeta): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(8), dp(8), dp(4), dp(8))
+        }
+        row.addView(FrameLayout(this).apply {
+            background = rounded(CARD, 6f).apply { setStroke(1, LINE) }; clipToOutline = true
+            addView(thumbView(n, 1.2f), FrameLayout.LayoutParams(-1, -2))
+        }, LinearLayout.LayoutParams(dp(54), dp(64)))
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(8), 0) }
+        texts.addView(TextView(this).apply { text = (if (n.favorite) "★ " else "") + n.title; textSize = 16f; setTextColor(INK); typeface = Fonts.medium; maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
+        texts.addView(TextView(this).apply { text = relativeDate(n.modified); textSize = 12.5f; setTextColor(SUB); textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
+        row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+        folderChip(n)?.let { row.addView(it, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) }) }
+        val more = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_more_vert); imageTintList = ColorStateList.valueOf(SUB)
+            background = pressable(this@LibraryActivity, R_SMALL); isFocusable = false
+        }
+        more.setOnClickListener { cardMenu(more, n) }
+        row.addView(more, LinearLayout.LayoutParams(dp(40), dp(40)))
+        return LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(row)
+            addView(View(this@LibraryActivity).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(-1, 1)) }
     }
 
     private fun cardMenu(anchor: View, n: NoteMeta) {

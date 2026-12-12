@@ -2003,7 +2003,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 val tap = lassoWasTap()
                 lassoPts.clear()
                 if (tap) {               // a pen tap with the lasso: nothing to pick; on an empty spot it offers "paste"
-                    drag = Drag.NONE; layer.invalidate()
+                    drag = Drag.NONE; layer.invalidate(); notifySelection()
                     if (!lassoHadSel && !selectShapeAt(lassoDownX, lassoDownY) && !selectItemAt(lassoDownX, lassoDownY))
                         onEmptyLassoTap?.invoke(lassoDownX, lassoDownY)
                     return

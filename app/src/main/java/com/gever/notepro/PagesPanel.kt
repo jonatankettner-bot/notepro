@@ -29,7 +29,9 @@ class PagesPanel(private val act: Activity, private val canvas: NoteCanvasView, 
 
     val view: View = LinearLayout(act).apply {
         orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL
-        background = rounded(CARD, 20f).apply { setStroke(1, LINE) }; elevation = 8 * d
+        // Docked side sheet (UI round 1): full height at the screen edge, a hairline on its inner side.
+        background = android.graphics.drawable.LayerDrawable(arrayOf(
+            GradientDrawable().apply { setColor(LINE) }, GradientDrawable().apply { setColor(BG_PANEL) })).apply { setLayerInset(1, 1, 0, 0, 0) }
         setPadding(dp(14), dp(12), dp(14), dp(8))
         isClickable = true // keep touches from reaching the page underneath
         val header = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -57,8 +59,8 @@ class PagesPanel(private val act: Activity, private val canvas: NoteCanvasView, 
             // Equal-width, single-line chips: the panel is narrow and "כתובים" used to wrap letter by letter.
             chips.addView(TextView(act).apply {
                 text = label; textSize = 13f; gravity = Gravity.CENTER; isSingleLine = true
-                setTextColor(if (on) Color.WHITE else ICON)
-                background = rounded(if (on) ACCENT else 0xFFF1F3F6.toInt(), 14f)
+                setTextColor(if (on) ACCENT else ICON); typeface = if (on) Fonts.medium else Fonts.regular
+                background = rounded(if (on) ACCENT_SOFT else Color.TRANSPARENT, R_SMALL)
                 setPadding(dp(4), dp(6), dp(4), dp(6))
                 setOnClickListener { filter = f; refresh() }
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(2); marginEnd = dp(2) })
@@ -73,7 +75,7 @@ class PagesPanel(private val act: Activity, private val canvas: NoteCanvasView, 
             val frame = FrameLayout(act)
             val img = ImageView(act).apply {
                 setImageBitmap(canvas.renderThumbnail(thumbW, i))
-                background = rounded(Color.WHITE, 6f).apply { setStroke(dp(if (i == cur) 3 else 1), if (i == cur) ACCENT else LINE) }
+                background = rounded(Color.WHITE, 4f).apply { setStroke(dp(if (i == cur) 2 else 1), if (i == cur) ACCENT else LINE) }
                 setPadding(dp(3), dp(3), dp(3), dp(3)); adjustViewBounds = true
                 setOnClickListener { canvas.scrollToPage(i); refresh() }
             }

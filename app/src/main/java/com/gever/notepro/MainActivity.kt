@@ -81,11 +81,16 @@ class MainActivity : Activity() {
     private lateinit var titleBox: View
     private var statusTop = 0
 
+    /** The pages panel docks at the screen's edge and the page moves aside instead of hiding under it. */
     private fun togglePages() {
         val v = pagesPanel.view
-        if (v.visibility == View.VISIBLE) v.visibility = View.GONE
-        else { pagesPanel.refresh(); v.visibility = View.VISIBLE }
+        val open = v.visibility != View.VISIBLE
+        if (open) pagesPanel.refresh()
+        v.visibility = if (open) View.VISIBLE else View.GONE
+        (canvas.layoutParams as? FrameLayout.LayoutParams)?.let { it.rightMargin = if (open) dp(PAGES_W) else 0; canvas.requestLayout() }
+        (pageChip.layoutParams as? FrameLayout.LayoutParams)?.let { it.rightMargin = dp(16) + if (open) dp(PAGES_W) else 0; pageChip.requestLayout() }
     }
+    private val PAGES_W = 236
 
 
     private fun dp(v: Float) = (v * d).toInt()
@@ -135,8 +140,7 @@ class MainActivity : Activity() {
         overlay.addView(railView, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT).apply {
             setMargins(dp(12), dp(10), 0, 0) })
         pagesPanel = PagesPanel(this, canvas) { togglePages() }
-        overlay.addView(pagesPanel.view, FrameLayout.LayoutParams(dp(228), -1, Gravity.RIGHT).apply {
-            setMargins(0, dp(64), dp(12), dp(56)) })
+        overlay.addView(pagesPanel.view, FrameLayout.LayoutParams(dp(PAGES_W), -1, Gravity.RIGHT).apply { topMargin = dp(64) })
         pagesPanel.view.visibility = View.GONE
 
         pageChip = TextView(this).apply {
@@ -293,7 +297,7 @@ class MainActivity : Activity() {
         pill.background = if (docked) rounded(0xFFF4F6F9.toInt(), 22f) else card()
         (updateChip.layoutParams as FrameLayout.LayoutParams).topMargin = if (docked) below + dp(8) else dp(62)
         (railView.layoutParams as FrameLayout.LayoutParams).topMargin = if (docked) below + dp(10) else dp(10)
-        (pagesPanel.view.layoutParams as FrameLayout.LayoutParams).topMargin = if (docked) below + dp(10) else dp(64)
+        (pagesPanel.view.layoutParams as FrameLayout.LayoutParams).topMargin = if (docked) below + dp(6) else dp(64)
         updateChip.requestLayout(); dockBar.requestLayout(); railView.requestLayout(); pagesPanel.view.requestLayout()
         canvas.topInset = (statusTop + below + if (docked) dp(14) else dp(2)).toFloat()
     }
