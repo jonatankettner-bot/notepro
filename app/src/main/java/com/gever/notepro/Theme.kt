@@ -47,3 +47,19 @@ val COLOR_PAGES: List<IntArray> = listOf(
         0xFF651FFF, 0xFFD500F9, 0xFFF50057, 0xFFFF4081, 0xFF76FF03, 0xFFFFAB00, 0xFF00B0FF, 0xFFC51162),
 ).map { page -> IntArray(page.size) { page[it].toInt() } }
 
+
+/** Heebo (res/font, SIL OFL): the app's one family for Hebrew and Latin. [init] once per activity. */
+object Fonts {
+    var regular: android.graphics.Typeface = android.graphics.Typeface.DEFAULT; private set
+    var medium: android.graphics.Typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL); private set
+    var bold: android.graphics.Typeface = android.graphics.Typeface.DEFAULT_BOLD; private set
+    private var done = false
+    fun init(ctx: android.content.Context) {
+        if (done) return
+        runCatching {
+            val r = ctx.resources
+            regular = r.getFont(R.font.heebo_regular); medium = r.getFont(R.font.heebo_medium); bold = r.getFont(R.font.heebo_bold)
+            done = true
+        }
+    }
+}

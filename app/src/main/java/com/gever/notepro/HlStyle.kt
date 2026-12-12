@@ -88,11 +88,11 @@ class HlStylePopover(
     fun show(anchor: View) {
         val ctx = act
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        fun valueView() = TextView(ctx).apply { textSize = 16f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+        fun valueView() = TextView(ctx).apply { textSize = 16f; setTextColor(INK); typeface = Fonts.medium }
         fun head(text: String, value: TextView?): View = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             addView(TextView(ctx).apply {
-                this.text = text; textSize = 16f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                this.text = text; textSize = 16f; setTextColor(INK); typeface = Fonts.medium
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             }, LinearLayout.LayoutParams(0, -2, 1f))
             if (value != null) addView(value)
@@ -105,8 +105,8 @@ class HlStylePopover(
         val angleBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         fun paint() {
             for ((t, v) in cards) v.background = GradientDrawable().apply {
-                cornerRadius = ctx.hpx(16f)
-                if (t == tip) { setColor(ACCENT_SOFT); setStroke(ctx.hdp(2), ACCENT) } else setColor(0xFFF4F6F9.toInt())
+                cornerRadius = ctx.hpx(R_SMALL + 2f)
+                if (t == tip) { setColor(ACCENT_SOFT); setStroke(ctx.hdp(2), ACCENT) } else setColor(BG)
             }
             angleBox.alpha = if (tip == HlTip.SLANTED) 1f else 0.4f
         }

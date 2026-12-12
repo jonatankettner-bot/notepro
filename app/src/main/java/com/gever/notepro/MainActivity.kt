@@ -93,7 +93,7 @@ class MainActivity : Activity() {
     private fun rounded(c: Int, r: Float) = GradientDrawable().apply { setColor(c); cornerRadius = r * d }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        super.onCreate(savedInstanceState); Fonts.init(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         meta = intent.getStringExtra(EXTRA_NOTE)?.let { store.note(it) }
@@ -289,7 +289,7 @@ class MainActivity : Activity() {
         val below = dp(10) + pillH + dp(10)          // overlay coordinates (the overlay starts under the status bar)
         dockBar.visibility = if (docked) View.VISIBLE else View.GONE
         dockBar.layoutParams.height = statusTop + below
-        pill.elevation = if (docked) 0f else 6 * d
+        pill.elevation = if (docked) 0f else ELEV_FLOAT * d
         pill.background = if (docked) rounded(0xFFF4F6F9.toInt(), 22f) else card()
         (updateChip.layoutParams as FrameLayout.LayoutParams).topMargin = if (docked) below + dp(8) else dp(62)
         (railView.layoutParams as FrameLayout.LayoutParams).topMargin = if (docked) below + dp(10) else dp(10)
@@ -356,7 +356,7 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
     }
 
-    private fun card() = rounded(CARD, 22f).apply { setStroke(1, LINE) }
+    private fun card() = rounded(CARD, R_BAR).apply { setStroke(1, LINE) }
 
     /** Lowest y (in the window) that a floating menu may use without covering the toolbar. */
     private fun barBottom(): Float {
@@ -366,7 +366,7 @@ class MainActivity : Activity() {
 
     private fun vDivider() = View(this).apply {
         setBackgroundColor(LINE)
-        layoutParams = LinearLayout.LayoutParams(1, dp(26)).apply { marginStart = dp(8); marginEnd = dp(8) }
+        layoutParams = LinearLayout.LayoutParams(1, dp(30)).apply { marginStart = dp(6); marginEnd = dp(6) }
     }
 
     // ================= title (top start corner) =================
@@ -378,7 +378,7 @@ class MainActivity : Activity() {
         row.addView(icon(R.drawable.ic_arrow_forward_ios, "ספרייה") { finish() })
         titleView = TextView(this).apply {
             text = meta.title; textSize = 15f; setTextColor(SUB)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Fonts.medium
             maxWidth = dp(170); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(dp(2), dp(8), dp(6), dp(8))
             setOnClickListener { renameDialog() }
@@ -440,12 +440,12 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            background = card(); elevation = 6 * d
+            background = card(); elevation = ELEV_FLOAT * d
             setPadding(dp(8), dp(4), dp(8), dp(4))
         }
         val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         for (b in Btn.values()) {
-            if (b == Btn.TEXT) tools.addView(vDivider())
+            if (b == Btn.TEXT || b == Btn.LASSO || b == Btn.INSERT) tools.addView(vDivider())   // groups: ink | select | insert | text
             val v = ToolButton().apply {
                 setImageResource(b.res); contentDescription = b.label
                 scaleType = android.widget.ImageView.ScaleType.CENTER
@@ -533,12 +533,12 @@ class MainActivity : Activity() {
     private fun refresh() {
         shapesBtn?.let { sb ->
             val on = canvas.lineTool != null
-            sb.background = pressable(this, 12f, if (on) ACCENT_SOFT else Color.TRANSPARENT)
+            sb.background = pressable(this, 10f, if (on) ACCENT_SOFT else Color.TRANSPARENT)
             sb.imageTintList = ColorStateList.valueOf(if (on) ACCENT else ICON)
         }
         for ((t, b) in toolBtns) {
             val on = t == canvas.tool
-            b.background = pressable(this, 12f, if (on) ACCENT_SOFT else Color.TRANSPARENT)
+            b.background = pressable(this, 10f, if (on) ACCENT_SOFT else Color.TRANSPARENT)
             b.imageTintList = ColorStateList.valueOf(if (on) ACCENT else ICON)
             b.mark = inkFor(t)?.color ?: 0
             b.invalidate()
@@ -725,7 +725,7 @@ class MainActivity : Activity() {
     private fun lassoFilter(anchor: View) {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(TextView(this).apply {
-            text = "מה הלאסו בוחר"; textSize = 17f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            text = "מה הלאסו בוחר"; textSize = 17f; setTextColor(INK); typeface = Fonts.medium
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         })
         col.addView(TextView(this).apply {
@@ -1002,7 +1002,7 @@ class MainActivity : Activity() {
     private fun stickerPicker(anchor: View) {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(TextView(this).apply {
-            text = "מדבקות"; textSize = 17f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            text = "מדבקות"; textSize = 17f; setTextColor(INK); typeface = Fonts.medium
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         })
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1105,7 +1105,7 @@ class MainActivity : Activity() {
         fun title(t: String) = TextView(this).apply {
             text = t; textSize = 13f; setTextColor(SUB); textAlignment = View.TEXT_ALIGNMENT_VIEW_START; setPadding(dp(4), dp(10), dp(4), dp(4))
         }
-        col.addView(TextView(this).apply { text = "סגנון טקסט"; textSize = 17f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
+        col.addView(TextView(this).apply { text = "סגנון טקסט"; textSize = 17f; setTextColor(INK); typeface = Fonts.medium; textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
         // colour
         col.addView(title("צבע"))
         val colors = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -1151,7 +1151,7 @@ class MainActivity : Activity() {
             boldChip.background = rounded(if (on) ACCENT_SOFT else Color.TRANSPARENT, R_SMALL).apply { setStroke(dp(1), if (on) ACCENT else LINE) }
         }
         boldChip = TextView(this).apply {
-            text = "B"; textSize = 16f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            text = "B"; textSize = 16f; typeface = Fonts.bold; gravity = Gravity.CENTER
             setOnClickListener { canvas.changeSelectedItem { it.bold = if (boldOf(it)) 0 else 1; it.fitTextHeight() }; paintBold() }
         }
         sizeRow.addView(boldChip, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(10) })
@@ -1294,7 +1294,7 @@ class MainActivity : Activity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(TextView(this).apply {
             text = if (target == null) "פתקים דביקים" else "צבע ותבנית"; textSize = 17f; setTextColor(INK)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            typeface = Fonts.medium; textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         })
         val colors = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val grid = GridLayout(this).apply { columnCount = 4 }
@@ -1380,7 +1380,7 @@ class MainActivity : Activity() {
         )
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(TextView(this).apply {
-            text = "צורות"; textSize = 17f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            text = "צורות"; textSize = 17f; setTextColor(INK); typeface = Fonts.medium
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         })
         col.addView(TextView(this).apply {
@@ -1416,7 +1416,7 @@ class MainActivity : Activity() {
     private fun lineToolPanel(close: () -> Unit): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(TextView(this).apply {
-            text = "קו / חץ"; textSize = 15f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            text = "קו / חץ"; textSize = 15f; setTextColor(INK); typeface = Fonts.medium
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         })
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1483,7 +1483,7 @@ class MainActivity : Activity() {
     private fun rail(): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            background = card(); elevation = 6 * d
+            background = card(); elevation = ELEV_FLOAT * d
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
         undoBtn = icon(R.drawable.ic_undo, "ביטול") { canvas.undo() }

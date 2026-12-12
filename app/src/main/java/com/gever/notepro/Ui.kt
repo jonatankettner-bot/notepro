@@ -71,7 +71,7 @@ fun showMenu(anchor: View, items: List<MenuItem>, minWidthDp: Int = 220) {
         row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
         if (it.checked != null) row.addView(TextView(ctx).apply {
             text = if (it.checked) "✓" else ""; textSize = 17f; setTextColor(ACCENT); gravity = Gravity.CENTER
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = Fonts.bold
         }, LinearLayout.LayoutParams(dp(26), -2).apply { marginStart = dp(12) })
         val item = it
         row.setOnClickListener { pw.dismiss(); item.action() }

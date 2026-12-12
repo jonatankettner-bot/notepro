@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- NotePro's design language (UI round 1, 2026-12-12): Heebo everywhere, neutral near-white background. -->
+    <style name="Theme.NotePro" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">@font/heebo</item>
+        <item name="android:windowBackground">@color/np_bg</item>
+        <item name="android:colorAccent">@color/np_accent</item>
+        <item name="android:textColorPrimary">@color/np_ink</item>
+    </style>
+    <color name="np_bg">#F5F6F8</color>
+    <color name="np_accent">#2B59C3</color>
+    <color name="np_ink">#2B3038</color>
+</resources>

@@ -243,8 +243,8 @@ class SideMenu(private val act: Activity, private val root: FrameLayout, private
 
     private fun column() = LinearLayout(act).apply {
         orientation = LinearLayout.VERTICAL
-        background = GradientDrawable().apply { setColor(CARD); cornerRadius = 16 * d; setStroke(1, LINE) }
-        elevation = 10 * d; setPadding(0, dp(6), 0, dp(6)); visibility = View.GONE
+        background = GradientDrawable().apply { setColor(CARD); cornerRadius = R_MENU * d; setStroke(1, LINE) }
+        elevation = ELEV_FLOAT * d; setPadding(0, dp(6), 0, dp(6)); visibility = View.GONE
         layoutDirection = View.LAYOUT_DIRECTION_RTL
     }
 

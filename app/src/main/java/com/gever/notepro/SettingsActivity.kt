@@ -42,7 +42,7 @@ class SettingsActivity : Activity() {
     ) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        super.onCreate(savedInstanceState); Fonts.init(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
         val wide = resources.configuration.screenWidthDp > 800
@@ -59,7 +59,7 @@ class SettingsActivity : Activity() {
             setImageResource(R.drawable.ic_arrow_forward_ios); imageTintList = android.content.res.ColorStateList.valueOf(ICON)
             background = pressable(this@SettingsActivity, 12f); contentDescription = "חזרה"; setOnClickListener { finish() }
         }, LinearLayout.LayoutParams(dp(44), dp(44)))
-        top.addView(TextView(this).apply { text = "הגדרות"; textSize = 24f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
+        top.addView(TextView(this).apply { text = "הגדרות"; textSize = 24f; setTextColor(INK); typeface = Fonts.medium })
         root.addView(top)
         root.addView(View(this).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(-1, 1))
 
@@ -104,11 +104,11 @@ class SettingsActivity : Activity() {
         catViews.forEachIndexed { k, v ->
             v.background = if (k == i) GradientDrawable().apply { setColor(ACCENT_SOFT); cornerRadius = R_SMALL * d } else pressable(this, R_SMALL)
             ((v as LinearLayout).getChildAt(1) as TextView).apply {
-                setTextColor(if (k == i) ACCENT else INK); typeface = if (k == i) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.DEFAULT
+                setTextColor(if (k == i) ACCENT else INK); typeface = if (k == i) Fonts.medium else Fonts.regular
             }
         }
         col.removeAllViews()
-        col.addView(TextView(this).apply { text = cats[i].title; textSize = 20f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setPadding(dp(4), dp(14), dp(4), 0) })
+        col.addView(TextView(this).apply { text = cats[i].title; textSize = 20f; setTextColor(INK); typeface = Fonts.medium; setPadding(dp(4), dp(14), dp(4), 0) })
         cats[i].build()
         detailScroll.scrollTo(0, 0)
     }

@@ -74,7 +74,7 @@ class LibraryActivity : Activity() {
     private val adapter = CardAdapter()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        super.onCreate(savedInstanceState); Fonts.init(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
 
@@ -117,7 +117,7 @@ class LibraryActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(34), dp(34)))
         brand.addView(TextView(this).apply {
             text = "NotePro"; textSize = 21f; setTextColor(INK); textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Fonts.medium
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(10) })
         col.addView(brand)
         sideList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -191,7 +191,7 @@ class LibraryActivity : Activity() {
         }
         row.addView(TextView(this).apply {
             text = label; textSize = 15f; setTextColor(if (selected) ACCENT else INK)
-            if (selected) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            if (selected) typeface = Fonts.medium
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             setPaddingRelative(dp(12), 0, dp(4), 0)
         }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -260,7 +260,7 @@ class LibraryActivity : Activity() {
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         heading = TextView(this).apply {
-            textSize = 26f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            textSize = 26f; setTextColor(INK); typeface = Fonts.medium
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }
         countLine = TextView(this).apply { textSize = 13f; setTextColor(SUB); textAlignment = View.TEXT_ALIGNMENT_VIEW_START }
@@ -307,7 +307,7 @@ class LibraryActivity : Activity() {
                     FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER))
             }, LinearLayout.LayoutParams(dp(96), dp(96)))
             emptyTitle = TextView(this@LibraryActivity).apply {
-                textSize = 18f; setTextColor(INK); gravity = Gravity.CENTER; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                textSize = 18f; setTextColor(INK); gravity = Gravity.CENTER; typeface = Fonts.medium
             }
             addView(emptyTitle, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16) })
             emptySub = TextView(this@LibraryActivity).apply { textSize = 14f; setTextColor(SUB); gravity = Gravity.CENTER }
@@ -333,7 +333,7 @@ class LibraryActivity : Activity() {
                 LinearLayout.LayoutParams(dp(22), dp(22)))
             addView(TextView(this@LibraryActivity).apply {
                 text = "הערה חדשה"; textSize = 16f; setTextColor(Color.WHITE)
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setPaddingRelative(dp(8), 0, 0, 0)
+                typeface = Fonts.medium; setPaddingRelative(dp(8), 0, 0, 0)
             })
             setOnClickListener { newNote() }
         }
@@ -457,7 +457,7 @@ class LibraryActivity : Activity() {
             val texts = LinearLayout(this@LibraryActivity).apply { orientation = LinearLayout.VERTICAL }
             texts.addView(TextView(this@LibraryActivity).apply {
                 text = n.title; textSize = 15f; setTextColor(INK); maxLines = 2
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                typeface = Fonts.medium
                 ellipsize = android.text.TextUtils.TruncateAt.END; textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             })
             texts.addView(TextView(this@LibraryActivity).apply {

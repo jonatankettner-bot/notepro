@@ -44,12 +44,12 @@ class PaperDialog(
 
         val card = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL
-            background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = 20 * d }
+            background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = R_CARD * d }
             setPadding(dp(24f), dp(20f), dp(24f), dp(18f))
         }
         card.addView(TextView(act).apply {
             text = "תבנית"; textSize = 20f; setTextColor(INK)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Fonts.medium
         })
         card.addView(label("רקע בסיסי"), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16f) })
 
@@ -81,7 +81,7 @@ class PaperDialog(
         })
         buttons.addView(TextView(act).apply {
             text = "שמירה"; textSize = 15f; setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Fonts.medium
             background = GradientDrawable().apply { setColor(ACCENT); cornerRadius = 12 * d }
             setPadding(dp(22f), dp(10f), dp(22f), dp(10f))
             setOnClickListener { onSave(paper, color); dlg.dismiss() }

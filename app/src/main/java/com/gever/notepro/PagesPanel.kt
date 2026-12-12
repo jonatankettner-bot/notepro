@@ -34,7 +34,7 @@ class PagesPanel(private val act: Activity, private val canvas: NoteCanvasView, 
         isClickable = true // keep touches from reaching the page underneath
         val header = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         header.addView(TextView(act).apply {
-            text = "עמודים"; textSize = 18f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            text = "עמודים"; textSize = 18f; setTextColor(INK); typeface = Fonts.medium
         }, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(TextView(act).apply {
             text = "✕"; textSize = 18f; setTextColor(SUB); gravity = Gravity.CENTER

@@ -49,7 +49,7 @@ class Bubble(ctx: Context) : FrameLayout(ctx) {
     val arrowH = 9 * d
     var arrowX = 0f
     var arrowUp = true
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CARD; setShadowLayer(12 * d, 0f, 3 * d, 0x2E000000) }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CARD; setShadowLayer(10 * d, 0f, 2 * d, 0x22101828) }
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f; color = LINE }
     private val path = Path()
     private val tri = Path()
@@ -65,7 +65,7 @@ class Bubble(ctx: Context) : FrameLayout(ctx) {
         val l = shadow; val r = width - shadow
         val t = shadow + if (arrowUp) arrowH else 0f
         val b = height - shadow - if (arrowUp) 0f else arrowH
-        val rad = 18 * d
+        val rad = R_POP * d
         val ax = arrowX.coerceIn(l + rad + arrowH, r - rad - arrowH)
         path.reset(); tri.reset()
         path.addRoundRect(l, t, r, b, rad, rad, Path.Direction.CW)
@@ -381,7 +381,7 @@ class ColorPopover(
 
         val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(TextView(ctx).apply {
-            text = "צבעים"; textSize = 17f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            text = "צבעים"; textSize = 17f; setTextColor(INK); typeface = Fonts.medium
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START; setPaddingRelative(ctx.dpi(6), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         head.addView(ImageButton(ctx).apply {
@@ -448,7 +448,7 @@ class ColorPickerDialog(private val act: Activity, initial: Int, private val onP
             background = roundRect(Color.WHITE, 20 * d); setPadding(ctx.dpi(22), ctx.dpi(18), ctx.dpi(22), ctx.dpi(16))
         }
         card.addView(TextView(ctx).apply {
-            text = "צבע מותאם אישית"; textSize = 19f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            text = "צבע מותאם אישית"; textSize = 19f; setTextColor(INK); typeface = Fonts.medium
         })
         val preview = View(ctx)
         val hex = EditText(ctx).apply {
@@ -545,7 +545,7 @@ fun showWidthPopover(anchor: View, steps: Int, value: Int, label: String = "עו
     val ctx = anchor.context
     val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     val title = TextView(ctx).apply {
-        text = "$label: $value"; textSize = 17f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        text = "$label: $value"; textSize = 17f; setTextColor(INK); typeface = Fonts.medium
         textAlignment = View.TEXT_ALIGNMENT_VIEW_START
     }
     col.addView(title)
@@ -572,8 +572,8 @@ class PenStylePopover(
 
         fun paintCards() {
             for ((t, v) in typeCards) v.background = GradientDrawable().apply {
-                cornerRadius = ctx.px(16f)
-                if (t == type) { setColor(ACCENT_SOFT); setStroke(ctx.dpi(2), ACCENT) } else setColor(0xFFF4F6F9.toInt())
+                cornerRadius = ctx.px(R_SMALL + 2f)
+                if (t == type) { setColor(ACCENT_SOFT); setStroke(ctx.dpi(2), ACCENT) } else setColor(BG)
             }
             for ((e, v) in effectCards) v.background = GradientDrawable().apply {
                 cornerRadius = ctx.px(18f); setColor(Color.TRANSPARENT)
@@ -599,7 +599,7 @@ class PenStylePopover(
 
         val fxHead = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         fxHead.addView(TextView(ctx).apply {
-            text = "אפקטים"; textSize = 16f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            text = "אפקטים"; textSize = 16f; setTextColor(INK); typeface = Fonts.medium
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }, LinearLayout.LayoutParams(0, -2, 1f))
         fxHead.addView(TextView(ctx).apply {
@@ -628,10 +628,10 @@ class PenStylePopover(
 
         val stHead = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         stHead.addView(TextView(ctx).apply {
-            text = "ייצוב"; textSize = 16f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            text = "ייצוב"; textSize = 16f; setTextColor(INK); typeface = Fonts.medium
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        val stValue = TextView(ctx).apply { textSize = 16f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+        val stValue = TextView(ctx).apply { textSize = 16f; setTextColor(INK); typeface = Fonts.medium }
         stHead.addView(stValue)
         col.addView(stHead, LinearLayout.LayoutParams(-1, -2).apply { setMargins(ctx.dpi(6), 0, ctx.dpi(6), 0) })
         col.addView(TextView(ctx).apply {
