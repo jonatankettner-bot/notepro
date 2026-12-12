@@ -228,9 +228,10 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w == 0) return
         val worldTop = if (oldw == 0) 0f else (0f - ty) / s
+        val rel = if (oldw == 0) 1f else s / fitScale          // keep the user's zoom when the view only resizes
         val pageScreenW = min(w - 2 * sideInset, 980 * d)
         fitScale = pageScreenW / PAGE_W
-        s = fitScale
+        s = fitScale * rel
         tx = (w - PAGE_W * s) / 2f
         ty = if (oldw == 0) maxTy() else -worldTop * s
         clampAndApply()
