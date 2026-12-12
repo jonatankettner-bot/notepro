@@ -486,7 +486,7 @@ class MainActivity : Activity() {
             }
             return
         }
-        if (t == canvas.tool) { if (collapsed) { collapsed = false; prefs.toolbarCollapsed = false; refresh() }; return }
+        if (t == canvas.tool) { collapsed = !collapsed; prefs.toolbarCollapsed = collapsed; refresh(); return }   // 2nd tap toggles the options row
         selectTool(t)
     }
 

@@ -233,5 +233,16 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   when the pen goes on > 48 dp at > 35° (`leftCorner` / `unsnap` / `freeAfterSnap`), and is recognised again at the
   next rest; sticky-note paper spacing is fixed (`NoteTemplate.BASE_W`); a note placed from the panel stays selected
   and the panel restyles it until the page is touched; sticker multi-select chips sit in their own scrolling row.
+- Unified release (2026-12-12, docs/handoff-2026-12-12.md lists everything with code names): stickers saved as ink
+  (`saveTargetsAsSticker` / `placeInkSticker`, stickers/<name>.ink + .json beside the preview png); text style popover
+  (`textStylePopover`, `PageItem.size` / `bold`, `changeSelectedItem(merge)` = one undo step per slider drag); finger
+  double tap (`oneFingerTap`, prefs `doubleTap` lasso / undo / off); `WaveShape` + `ShapeRecognizer.wave` and loose closed
+  shapes (cut where the stroke returns to its start); highlighter straightens on rest (`hlStraighten`); reopen at the last
+  view (`viewState`, prefs `view.<id>`); paste with the top-left at the tap (`placeClip`), lasso tap on empty → paste;
+  `pageEdit` moves items too; `Act.Edit.log` (eraser = removal log, else ascending original indices).
+  Design language in Theme.kt (`BG`, `BG_PANEL`, slate `INK` / `ICON`, radii `R_*`, `ELEV_FLOAT`), Heebo font (res/font,
+  `Fonts`, `Theme.NotePro` in res/values/themes.xml; text boxes keep the system font), `MenuItem.glyph` / `sub` with more
+  `Glyph`s, settings in two panes (categories), docked pages panel (canvas `rightMargin`), library: Home, Notes tabs,
+  sort, grid / list, framed cards, round + (long press = more).
 - Owner's lessons from real note-taking (Hebrew: priorities, shape-recognition bugs, chemistry tools wish list,
   performance target 0% janky frames): docs/lessons-he.md. Read it before planning the next feature.

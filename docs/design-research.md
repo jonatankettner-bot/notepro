@@ -579,23 +579,23 @@ side button was not tested.
 
 ### What they have that we don't have yet (vs. NotePro on this branch)
 Checked against the current code (MainActivity, NoteCanvasView, Items, Shapes, PagesPanel, Popovers).
-1. **Text tool** — ours is still "coming soon". Theirs: tap-anywhere text boxes, the bottom formatting strip,
+1. ✅ *(text boxes with paragraph styles, size scale, colour and bold — 2026-12-12; no lists / alignment yet)* **Text tool** — ours is still "coming soon". Theirs: tap-anywhere text boxes, the bottom formatting strip,
    paragraph styles (titles / headings / body / caption), fonts and sizes, lists, checklists, alignment.
-2. **Convert handwriting to text** (and to math) from the selection menu.
+2. ✅ *(built)* **Convert handwriting to text** (and to math) from the selection menu.
 3. **Audio recording** with the player row, grey-until-played ink, tap-ink-to-seek, speed, trim, list, delete.
 4. **Ruler, review tape, laser pointer, zoom writing area** — none exist in NotePro.
-5. **Copy / Cut / Paste** between places (long-press empty page → Paste). We only have Duplicate.
-6. **Layer order** (send to front / back / forward / backward) and **Mirror** for selections, shapes, stickers.
-7. **Lock** an object, **Crop** an image, **Save as sticker** (a "My Stickers" section).
+5. ✅ *(built; paste at the tapped corner, lasso tap → paste, 2026-12-12)* **Copy / Cut / Paste** between places (long-press empty page → Paste). We only have Duplicate.
+6. ✅ *(built)* **Layer order** (send to front / back / forward / backward) and **Mirror** for selections, shapes, stickers.
+7. ✅ *(lock and save as sticker built — stickers kept as ink since 2026-12-12; crop not yet)* **Lock** an object, **Crop** an image, **Save as sticker** (a "My Stickers" section).
 8. **Shape fill and stroke styles** on a selected shape (fill colour / no fill, line width, dashed / dotted,
    no stroke) and the shapes' horizontal floating menu.
 9. **Sticker library with packs** (we have our own emoji stickers in 4 topics) and **GIF search**.
-10. **Sticky notes that carry their own ink** and sit above the page ink; sticky paper styles (rule / grid / dots
+10. ✅ *(built)* **Sticky notes that carry their own ink** and sit above the page ink; sticky paper styles (rule / grid / dots
     in several spacings). Ours are coloured cards with typed text, under the ink.
-11. **Highlighter drawn under the ink**, and the eraser removing highlighter before ink (as far as our code
+11. ✅ *(built)* **Highlighter drawn under the ink**, and the eraser removing highlighter before ink (as far as our code
     shows, ours draws strokes in the order they were made).
 12. **Effects that combine** (rainbow and glitter together); ours is one effect at a time.
-13. **Second tap on the selected tool toggles the tray**; ours only re-opens a collapsed bar.
+13. ✅ *(2026-12-12)* **Second tap on the selected tool toggles the tray**; ours only re-opens a collapsed bar.
 14. **Outline** filter in the pages panel (headings list) — depends on the text tool.
 15. **Editable big title above the first page** and the faint empty-page shortcut row.
 Already comparable in NotePro: pen / fountain / pencil / highlighter with 3 widths and colour slots,
