@@ -1023,9 +1023,9 @@ class MainActivity : Activity() {
             bar.removeAllViews(); barRow.removeAllViews()
             bar.visibility = if (picked.isEmpty()) View.GONE else View.VISIBLE
             if (picked.isNotEmpty()) {
-                bar.addView(TextView(this).apply {
-                    text = if (picked.size == 1) "מדבקה אחת נבחרה" else "${picked.size} מדבקות נבחרו"
-                    textSize = 13f; setTextColor(SUB); setPadding(dp(6), 0, dp(6), dp(4)); textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                // One line (the popover has no room for two): the count, then the chips; it scrolls sideways if needed.
+                barRow.addView(TextView(this).apply {
+                    text = "${picked.size} נבחרו"; textSize = 14f; setTextColor(INK); setPadding(dp(6), 0, dp(6), 0)
                 })
                 bar.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(barRow) },
                     LinearLayout.LayoutParams(-1, -2))

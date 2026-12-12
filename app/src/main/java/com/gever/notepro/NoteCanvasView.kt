@@ -2514,7 +2514,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 if (moving && selItems.any { x -> x === it }) continue
                 mix(it.id.hashCode().toLong()); mix(it.cx.toBits().toLong()); mix(it.cy.toBits().toLong()); mix(it.w.toBits().toLong())
                 mix(it.h.toBits().toLong()); mix(it.rot.toBits().toLong()); mix(it.text.hashCode().toLong()); mix(it.color.toLong())
-                mix(if (it.flip) 7 else 3); mix(it.file.hashCode().toLong())
+                mix(if (it.flip) 7 else 3); mix(it.file.hashCode().toLong()); mix(it.style.toLong())   // style: a note's paper, a text's paragraph style
             }
             return h
         }
