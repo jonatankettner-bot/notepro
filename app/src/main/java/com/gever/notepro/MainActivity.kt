@@ -429,6 +429,7 @@ class MainActivity : Activity() {
         canvas.penType = runCatching { PenType.valueOf(prefs.str("pen.type", "PRESSURE")) }.getOrDefault(PenType.PRESSURE)
         canvas.penEffect = runCatching { PenEffect.valueOf(prefs.str("pen.effect", "NONE")) }.getOrDefault(PenEffect.NONE)
         canvas.stabilization = prefs.int("pen.stab", 0).coerceIn(0, 10)
+        canvas.pressAmount = prefs.int("pen.press", -1).coerceIn(-1, 10)
         canvas.hlTip = runCatching { HlTip.valueOf(prefs.str("hl.tip", "SLANTED")) }.getOrDefault(HlTip.SLANTED)
         canvas.hlAngle = prefs.int("hl.angle", Families.HL_DEFAULT_ANGLE).coerceIn(-60, 60)
         canvas.hlStab = prefs.int("hl.stab", 0).coerceIn(0, 10)
@@ -693,6 +694,8 @@ class MainActivity : Activity() {
                 onType = { t -> canvas.penType = t; prefs.putStr("pen.type", t.name); updateStylePreview() },
                 onEffect = { e -> canvas.penEffect = e; prefs.putStr("pen.effect", e.name); updateStylePreview() },
                 onStab = { s -> canvas.stabilization = s; prefs.putInt("pen.stab", s) },
+                press = canvas.pressAmount,
+                onPress = { v -> canvas.pressAmount = v; prefs.putInt("pen.press", v) },
             ).show(b)
         }
         b.layoutParams = LinearLayout.LayoutParams(-2, dp(38)).apply { marginStart = dp(6); marginEnd = dp(4) }
@@ -841,29 +844,59 @@ class MainActivity : Activity() {
     }
 
     /** Style of the selection: colour and pen width (lessons: Notability's Style changes both at once). */
+    /**
+     * Style of a lasso selection (owner, 2026-12-12): like the pens' own row — colour swatches (the pen's slots and
+     * recent colours) with the full colour popover behind the wheel, and the width scale of the pen width slider.
+     * Changes show at once; dragging the scale is one undo step.
+     */
     private fun showRecolor(anchor: View) {
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(TextView(this).apply { text = "עובי"; textSize = 15f; setTextColor(INK); textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
-        val widths = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        var pw0: PopupWindow? = null
-        for (w in floatArrayOf(1.5f, 3f, 4.5f, 7f, 10f, 14f)) widths.addView(object : View(this) {
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK }
-            override fun onDraw(c: Canvas) { c.drawCircle(width / 2f, height / 2f, (1.2f + w * 0.55f) * d, p) }
-        }.apply {
-            background = pressable(this@MainActivity, 12f)
-            contentDescription = "עובי $w"
-            setOnClickListener { canvas.resizeSelectionWidth(w); pw0?.dismiss() }
-        }, LinearLayout.LayoutParams(dp(44), dp(44)))
-        content.addView(widths, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4); bottomMargin = dp(8) })
-        content.addView(TextView(this).apply { text = "צבע"; textSize = 15f; setTextColor(INK); textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
-        val grid = GridLayout(this).apply { columnCount = 8 }
-        var pw: PopupWindow? = null
-        for (c in COLOR_PAGES[0] + COLOR_PAGES[2]) grid.addView(SwatchView(this, c, false, chevron = false).apply {
-            layoutParams = GridLayout.LayoutParams().apply { width = dp(40); height = dp(40) }
-            setOnClickListener { canvas.recolorSelection(c); prefs.addRecentColor(c); pw?.dismiss() }
-        })
-        content.addView(grid, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
-        pw = showPopover(anchor, content); pw0 = pw
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL }
+        fun title(t: String) = TextView(this).apply {
+            text = t; textSize = 13f; setTextColor(SUB); textAlignment = View.TEXT_ALIGNMENT_VIEW_START; setPadding(dp(4), dp(10), dp(4), dp(4))
+        }
+        col.addView(TextView(this).apply { text = "סגנון"; textSize = 17f; setTextColor(INK); typeface = Fonts.medium; textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
+        // colour
+        col.addView(title("צבע"))
+        val colors = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun pick(c: Int) { canvas.recolorSelectionLive(c, null); prefs.addRecentColor(c) }
+        fun buildColors() {
+            colors.removeAllViews()
+            val cur = canvas.selectionColors().firstOrNull() ?: INK
+            val list = (listOf(cur) + penInk.slots.toList() + prefs.recentColors).distinct().take(8)
+            for (c in list) colors.addView(SwatchView(this, c, c == cur, chevron = false).apply {
+                setOnClickListener { pick(c); buildColors() }
+            }, LinearLayout.LayoutParams(dp(40), dp(40)))
+            colors.addView(FrameLayout(this).apply {
+                background = pressable(this@MainActivity, 12f); contentDescription = "עוד צבעים"
+                addView(HueWheel(this@MainActivity), FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
+                setOnClickListener { v ->
+                    ColorPopover(this@MainActivity, COLOR_PAGES, cur,
+                        onPick = { c -> pick(c); buildColors() },
+                        onEyedropper = {
+                            Toast.makeText(this@MainActivity, "גע בקו בדף כדי לקחת את הצבע שלו", Toast.LENGTH_SHORT).show()
+                            canvas.onColorPicked = { c -> if (c != null) { pick(c); buildColors() } }
+                            canvas.startColorPick()
+                        },
+                        onCustom = { ColorPickerDialog(this@MainActivity, cur) { c -> pick(c); buildColors() }.show() },
+                    ).show(v)
+                }
+            }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        }
+        buildColors()
+        col.addView(colors)
+        // width: the pen width scale
+        val step0 = canvas.selectionWidthStep()
+        val wTitle = title("עובי: $step0")
+        col.addView(wTitle)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val dot = WidthDot(this, dotRadius(penInk, step0), true, canvas.selectionColors().firstOrNull() ?: INK)
+        row.addView(StepSlider(this, PEN_WIDTHS.size, step0) { v ->
+            wTitle.text = "עובי: $v"; dot.dotRadiusDp = dotRadius(penInk, v); dot.invalidate()
+            canvas.setSelectionWidthStep(v, "selwidth")
+        }, LinearLayout.LayoutParams(dp(300), -2))
+        row.addView(dot, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(10) })
+        col.addView(row)
+        showPopover(anchor, col, innerPadDp = 16)
     }
 
     /** Tool icon with a small bar under it in the tool's current colour (pens / highlighter). */

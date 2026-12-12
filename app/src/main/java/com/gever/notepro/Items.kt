@@ -305,7 +305,8 @@ class ItemPainter(private val loadImage: (String) -> Bitmap?) {
                 c.drawRoundRect(r.left + 2f, r.top + 4f, r.right + 2f, r.bottom + 5f, rad, rad, shadow)
                 notePaint.color = it.color
                 c.drawRoundRect(r, rad, rad, notePaint)
-                NoteTemplate.draw(c, r, it.style, tplPaint.apply { strokeWidth = NoteTemplate.BASE_W / 260f })
+                val base = if (it.size > 0f) it.size else NoteTemplate.BASE_W     // grows when the note is scaled by a corner
+                NoteTemplate.draw(c, r, it.style, tplPaint.apply { strokeWidth = base / 260f }, base)
                 if (it.text.isNotEmpty()) {
                     val pad = 14f
                     val width = (it.w - 2 * pad).toInt().coerceAtLeast(10)

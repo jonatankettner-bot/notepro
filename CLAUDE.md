@@ -244,5 +244,12 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   `Fonts`, `Theme.NotePro` in res/values/themes.xml; text boxes keep the system font), `MenuItem.glyph` / `sub` with more
   `Glyph`s, settings in two panes (categories), docked pages panel (canvas `rightMargin`), library: Home, Notes tabs,
   sort, grid / list, framed cards, round + (long press = more).
+- Owner's notes after v28 (2026-12-12): lasso "סגנון" = colour swatches (pen slots + recents, wheel → full
+  `ColorPopover`) and the pen width scale (`setSelectionWidthStep`, highlighters follow `HL_WIDTHS`; `replaceSelection(merge)`
+  = one undo step per slider drag); a sticky note's corner scales it uniformly, ink and paper lines included
+  (`PageItem.size` = the note's template base width, 0 = `BASE_W`), side handles reshape with fixed spacing;
+  pressure amount 0..10 for the "משתנה" pen and the fountain pen (prefs `pen.press`, -1 = stock;
+  `Families.penCode(…, press)` / `fountainCode`, bits 8..11 = amount+1, `withPressure` swaps the size-by-pressure
+  behaviour; slider + `PressurePreview` in the pen style popover).
 - Owner's lessons from real note-taking (Hebrew: priorities, shape-recognition bugs, chemistry tools wish list,
   performance target 0% janky frames): docs/lessons-he.md. Read it before planning the next feature.

@@ -288,13 +288,13 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
 
     private fun brush(): Brush = when (tool) {
         Tool.HIGHLIGHTER -> Brush.createWithColorIntArgb(Families.of(Families.hlCode(hlTip, hlAngle, hlStab)), hlColor, hlSize, 0.1f)
-        Tool.FOUNTAIN -> Brush.createWithColorIntArgb(Families.of(Families.K_FOUNTAIN), penColor, penSize, 0.05f)
+        Tool.FOUNTAIN -> Brush.createWithColorIntArgb(Families.of(Families.fountainCode(pressAmount)), penColor, penSize, 0.05f)
         Tool.PENCIL -> Brush.createWithColorIntArgb(Families.of(Families.K_PENCIL), penColor, penSize, 0.05f)
         else -> {
             val type = if (penType == PenType.PRESSURE && !usePressure) PenType.MARKER else penType
             // Rainbow turns the hue along the stroke, which needs a saturated start colour (black has no hue).
             val color = if (penEffect == PenEffect.RAINBOW) 0xFFE53935.toInt() else penColor
-            Brush.createWithColorIntArgb(Families.of(Families.penCode(type, penEffect, stabilization)), color, penSize, 0.05f)
+            Brush.createWithColorIntArgb(Families.of(Families.penCode(type, penEffect, stabilization, pressAmount)), color, penSize, 0.05f)
         }
     }
 
@@ -331,6 +331,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     }
     /** Draw, rest the pen ~0.4 s: the stroke turns into a straight line or a perfect shape while the pen is still down. */
     var snapLines = true
+    /** How much the width follows the pressure (pen and fountain pen): 0..10, -1 = the default pressure pen. */
+    var pressAmount = -1
     /** Highlighter: resting the pen straightens the stroke (owner, 2026-12-12). */
     var hlStraighten = true
 
@@ -1797,7 +1799,14 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             }
             IDrag.CORNER -> {
                 val l = st.local(w[0], w[1])
-                if (it.type == ItemType.NOTE || it.type == ItemType.TEXT) {   // notes / text boxes change width and height freely
+                if (it.type == ItemType.NOTE) {
+                    // A sticky note's corner (owner, 2026-12-12; Notability does the same): the whole note grows or
+                    // shrinks as it is — same proportions, and its lines / grid and its ink scale with it. The side
+                    // handles still reshape it with the lines' spacing unchanged.
+                    val k = (kotlin.math.hypot(l[0], l[1]) / kotlin.math.hypot(st.w / 2, st.h / 2)).coerceAtLeast(60f / minOf(st.w, st.h))
+                    it.w = st.w * k; it.h = st.h * k
+                    it.size = (if (st.size > 0f) st.size else NoteTemplate.BASE_W) * k
+                } else if (it.type == ItemType.TEXT) {   // text boxes change width and height freely
                     it.w = (2 * kotlin.math.abs(l[0])).coerceAtLeast(60f); it.h = (2 * kotlin.math.abs(l[1])).coerceAtLeast(60f)
                 } else {                          // pictures and stickers keep their shape
                     val k = (kotlin.math.hypot(l[0], l[1]) / kotlin.math.hypot(st.w / 2, st.h / 2)).coerceAtLeast(0.1f)
@@ -2449,6 +2458,32 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     /** Pen width of the selected ink (highlighter strokes too), in page units. */
     fun resizeSelectionWidth(size: Float) = replaceSelection({ st -> transformed(st, 0f, 0f, 1f, 0f, 0f, size = size) })
 
+    /** Selection style (owner, 2026-12-12): width from the pen's scale. Highlighter strokes follow the highlighter scale
+     *  at the same step, so a mixed selection keeps the highlight wide. [merge]: one undo step while a slider moves. */
+    fun setSelectionWidthStep(step: Int, merge: String?) {
+        val pen = PEN_WIDTHS[(step - 1).coerceIn(0, PEN_WIDTHS.lastIndex)]; val hl = HL_WIDTHS[(step - 1).coerceIn(0, HL_WIDTHS.lastIndex)]
+        replaceSelection({ st -> transformed(st, 0f, 0f, 1f, 0f, 0f, size = if (Families.isHighlighter(st.brush.family)) hl else pen) }, merge = merge)
+    }
+
+    /** The scale step (1..12) closest to the selection's typical stroke width, for the style popover. */
+    fun selectionWidthStep(): Int {
+        val pens = selection.filter { !Families.isHighlighter(it.brush.family) }
+        val list = pens.ifEmpty { selection.toList() }
+        if (list.isEmpty()) return 4
+        val scale = if (pens.isEmpty()) HL_WIDTHS else PEN_WIDTHS
+        val m = list.map { it.brush.size }.sorted()[list.size / 2]
+        return scale.indices.minByOrNull { kotlin.math.abs(scale[it] - m) }!! + 1
+    }
+
+    /** Colours in the selection, most used first (for the style popover). */
+    fun selectionColors(): List<Int> = selection.groupingBy { it.brush.colorIntArgb or 0xFF000000.toInt() }.eachCount()
+        .entries.sortedByDescending { it.value }.map { it.key }
+
+    fun recolorSelectionLive(color: Int, merge: String?) = replaceSelection({ st ->
+        val c = if (Families.isHighlighter(st.brush.family)) (HL_ALPHA shl 24) or (color and 0xFFFFFF) else color
+        transformed(st, 0f, 0f, 1f, 0f, 0f, c)
+    }, merge = merge)
+
     /** The selection drawn into a transparent picture (for "save as sticker"), at most [maxPx] on its long side. */
     fun selectionBitmap(maxPx: Int = 600): android.graphics.Bitmap? {
         promoteItem()
@@ -2467,7 +2502,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     }
 
     /** Replaces every selected stroke by f(stroke), as one undoable step; the new strokes stay selected. */
-    private fun replaceSelection(f: (Stroke) -> Stroke, g: (Shape) -> Unit = {}, extra: Act? = null, sg: ((Shape) -> Shape?)? = null) {
+    private fun replaceSelection(f: (Stroke) -> Stroke, g: (Shape) -> Unit = {}, extra: Act? = null, sg: ((Shape) -> Shape?)? = null, merge: String? = null) {
         val removed = mutableListOf<Pair<Stroke, Int>>(); val added = mutableListOf<Stroke>()
         for (st in selection) { val k = strokes.indexOf(st); if (k >= 0) removed += st to k }
         removed.sortBy { it.second }
@@ -2481,8 +2516,15 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         strokes.addAll(added)
         selection.clear(); selection.addAll(added); updateSelBounds()
         growPagesFor(added)
+        val last = undoS.lastOrNull()
+        if (merge != null && extra == null && merge == lastMergeKey && last is Act.Edit && !last.log) {
+            // the same live change again (a slider being dragged): one undo step from the first state to the last
+            undoS.removeLast(); undoS.addLast(Act.Edit(last.removed, added)); dirty = true
+            layer.invalidate(); onHistoryChanged?.invoke(); return
+        }
         val edit = Act.Edit(removed, added)
         push(if (extra != null) Act.Group(listOf(edit, extra)) else edit)
+        lastMergeKey = merge
         layer.invalidate()
     }
 

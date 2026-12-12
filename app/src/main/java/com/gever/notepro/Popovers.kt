@@ -563,6 +563,9 @@ class PenStylePopover(
     private val onType: (PenType) -> Unit,
     private val onEffect: (PenEffect) -> Unit,
     private val onStab: (Int) -> Unit,
+    /** Pressure amount 0..10, -1 = default (owner, 2026-12-12). */
+    private var press: Int = -1,
+    private val onPress: (Int) -> Unit = {},
 ) {
     fun show(anchor: View) {
         val ctx = act
@@ -645,7 +648,48 @@ class PenStylePopover(
             LinearLayout.LayoutParams(0, -2, 1f))
         stRow.addView(smooth, LinearLayout.LayoutParams(ctx.dpi(44), ctx.dpi(44)).apply { marginStart = ctx.dpi(10) })
         col.addView(stRow, LinearLayout.LayoutParams(ctx.dpi(316), -2).apply { setMargins(ctx.dpi(4), ctx.dpi(4), ctx.dpi(4), 0) })
-        label(); paintCards()
+        label()
+
+        // Pressure amount (owner, 2026-12-12): how much a "משתנה" line (and the fountain pen) follows the pressure.
+        col.addView(View(ctx).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(-1, 1).apply { setMargins(ctx.dpi(6), ctx.dpi(14), ctx.dpi(6), ctx.dpi(10)) })
+        val prHead = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        prHead.addView(TextView(ctx).apply {
+            text = "רגישות ללחץ"; textSize = 16f; setTextColor(INK); typeface = Fonts.medium
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        val prValue = TextView(ctx).apply { textSize = 16f; setTextColor(INK); typeface = Fonts.medium }
+        prHead.addView(prValue)
+        col.addView(prHead, LinearLayout.LayoutParams(-1, -2).apply { setMargins(ctx.dpi(6), 0, ctx.dpi(6), 0) })
+        col.addView(TextView(ctx).apply {
+            text = "0 = עובי קבוע · 10 = דק מאוד בנגיעה קלה ועבה מאוד בלחיצה. חל על קו \"משתנה\" ועל העט הנובע"; textSize = 12f; setTextColor(SUB)
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(ctx.dpi(6), ctx.dpi(2), ctx.dpi(6), 0) })
+        fun prLabel() { prValue.text = if (press < 0) "רגיל" else press.toString() }
+        val prRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val prPreview = PressurePreview(ctx, if (press < 0) 5 else press)
+        prRow.addView(StepSlider(ctx, 11, (if (press < 0) 5 else press) + 1) { v -> press = v - 1; prLabel(); prPreview.amount = press; prPreview.invalidate(); onPress(press) },
+            LinearLayout.LayoutParams(0, -2, 1f))
+        prRow.addView(prPreview, LinearLayout.LayoutParams(ctx.dpi(64), ctx.dpi(44)).apply { marginStart = ctx.dpi(10) })
+        col.addView(prRow, LinearLayout.LayoutParams(ctx.dpi(316), -2).apply { setMargins(ctx.dpi(4), ctx.dpi(4), ctx.dpi(4), 0) })
+        prLabel()
+        paintCards()
         showPopover(anchor, col)
+    }
+}
+
+/** A short wave whose width swings with a made-up pressure curve: shows the pressure amount 0..10. */
+class PressurePreview(ctx: Context, var amount: Int) : View(ctx) {
+    private val d = ctx.resources.displayMetrics.density
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK }
+    override fun onDraw(c: Canvas) {
+        val n = 40; val w = width.toFloat(); val h = height.toFloat()
+        val a = amount.coerceIn(0, 10)
+        for (i in 0..n) {
+            val t = i / n.toFloat()
+            val pr = 0.5f + 0.5f * kotlin.math.sin(t * 2 * Math.PI.toFloat() - 1.2f)         // light .. hard .. light
+            val k = (1f - 0.085f * a) + ((1f + 0.05f * a) - (1f - 0.085f * a)) * pr
+            val x = 6 * d + t * (w - 12 * d); val y = h / 2 + kotlin.math.sin(t * 6f) * h * 0.18f
+            c.drawCircle(x, y, 2.6f * d * k, p)
+        }
     }
 }

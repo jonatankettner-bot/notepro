@@ -120,23 +120,45 @@ object Families {
         return highlighter.toBuilder().setCoats(listOf(coat.toBuilder().setTip(t).build())).build()
     }
 
-    /** Code for the regular pen with the given style; [stab] is 0..10 (stabilization 0.0..1.0). */
-    fun penCode(type: PenType, effect: PenEffect, stab: Int): Int {
+    /** Code for the regular pen with the given style; [stab] is 0..10 (stabilization 0.0..1.0); [press] = how much
+     *  the width follows the pressure, 0 (fixed) .. 10 (very strong), -1 = the library's own pressure pen. */
+    fun penCode(type: PenType, effect: PenEffect, stab: Int, press: Int = -1): Int {
         val t = type.ordinal
         val kind = when (effect) { PenEffect.NONE -> TYPE_KINDS[t]; PenEffect.RAINBOW -> 7 + t; PenEffect.GLITTER -> 11 + t }
-        return kind or (stab.coerceIn(0, 10) shl 4)
+        return kind or (stab.coerceIn(0, 10) shl 4) or (if (type == PenType.PRESSURE) pressBits(press) else 0)
+    }
+
+    /** Fountain pen with its pressure amount ([press] as in [penCode]). */
+    fun fountainCode(press: Int = -1): Int = K_FOUNTAIN or pressBits(press)
+
+    // Pressure amount (owner, 2026-12-12): bits 8..11 = amount + 1 (0 = default). Only pressure kinds use them;
+    // kind 15 (highlighter tips) has its own meaning for these bits.
+    private fun pressBits(press: Int) = if (press in 0..10) (press + 1) shl 8 else 0
+    private fun pressOf(code: Int) = ((code shr 8) and 0xF) - 1
+
+    /** [f] with its width-by-pressure replaced: amount 0 = fixed width, 10 = very thin on a light touch, wide when pressed. */
+    private fun withPressure(f: BrushFamily, amount: Int): BrushFamily {
+        val a = amount.coerceIn(0, 10)
+        return f.toBuilder().setCoats(f.coats.map { c ->
+            val keep = c.tip.behaviors.filter { b -> b.terminalNodes.none { n -> n is BrushBehavior.TargetNode && n.target == BrushBehavior.Target.SIZE_MULTIPLIER } }
+            val add = if (a == 0) emptyList() else listOf(pressureTo(BrushBehavior.Target.SIZE_MULTIPLIER, 1f - 0.085f * a, 1f + 0.05f * a))
+            c.toBuilder().setTip(c.tip.toBuilder().setBehaviors(keep + add).build()).build()
+        }).build()
     }
 
     private fun build(code: Int): BrushFamily {
         val kind = code and 0xF
         val stab = (code shr 4) and 0xF
+        val press = if (kind == K_HL_TIP) -1 else pressOf(code)
+        val pBits = if (press >= 0) code and 0xF00 else 0
         val base = when (kind) {
-            K_PEN -> pen; K_MARKER -> marker; K_HIGHLIGHTER -> highlighter; K_DASHED -> dashed
+            K_PEN -> if (press >= 0) withPressure(pen, press) else pen
+            K_MARKER -> marker; K_HIGHLIGHTER -> highlighter; K_DASHED -> dashed
             K_DOTTED -> dotted()
-            K_FOUNTAIN -> fountain()
+            K_FOUNTAIN -> if (press >= 0) withPressure(fountain(), press) else fountain()
             K_PENCIL -> pencil()
-            in 7..10 -> rainbow(of(TYPE_KINDS[kind - 7]))
-            in 11..14 -> glitter(of(TYPE_KINDS[kind - 11]))
+            in 7..10 -> rainbow(of(TYPE_KINDS[kind - 7] or pBits))
+            in 11..14 -> glitter(of(TYPE_KINDS[kind - 11] or pBits))
             K_HL_TIP -> highlighterTip(HlTip.values().getOrElse((code shr 8) and 7) { HlTip.SLANTED }, ((code shr 11) and 31) * 5 - 60)
             else -> pen
         }
