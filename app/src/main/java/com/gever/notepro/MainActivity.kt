@@ -980,6 +980,9 @@ class MainActivity : Activity() {
         // scrolls sideways, so a chip is never squeezed until its label disappears.
         val bar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         val barRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        // Built once: show() only refills barRow (re-adding it to a new scroller crashed: "child already has a parent").
+        bar.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(barRow) },
+            LinearLayout.LayoutParams(-1, -2))
         val tabs = listOf("★ מועדפים", "אחרונים", "שלי") + STICKERS.map { it.first }
         var cat = if (stickerList("stk.fav").isNotEmpty()) 0 else 3
         val picked = LinkedHashSet<String>()
@@ -1020,15 +1023,13 @@ class MainActivity : Activity() {
                 textSize = 13f; setTextColor(SUB); setPadding(dp(8), dp(16), dp(8), dp(16))
             })
             for (k in ks) grid.addView(cell(k))
-            bar.removeAllViews(); barRow.removeAllViews()
+            barRow.removeAllViews()
             bar.visibility = if (picked.isEmpty()) View.GONE else View.VISIBLE
             if (picked.isNotEmpty()) {
                 // One line (the popover has no room for two): the count, then the chips; it scrolls sideways if needed.
                 barRow.addView(TextView(this).apply {
                     text = "${picked.size} נבחרו"; textSize = 14f; setTextColor(INK); setPadding(dp(6), 0, dp(6), 0)
                 })
-                bar.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(barRow) },
-                    LinearLayout.LayoutParams(-1, -2))
                 barRow.addView(chip("➕ הוספה", true) { val ks2 = picked.toList(); picked.clear(); for (k in ks2) insertSticker(k); show() })
                 if (cat == 0) barRow.addView(chip("הסרה מהמועדפים", false) {
                     putStickerList("stk.fav", stickerList("stk.fav").filter { it !in picked }); picked.clear(); show() })
