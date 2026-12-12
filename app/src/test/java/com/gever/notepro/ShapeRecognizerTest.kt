@@ -96,6 +96,51 @@ class ShapeRecognizerTest {
         assertTrue("got ${s?.name}", s is LineShape && s.head == 0f)
     }
 
+    /** A hand-drawn sine: [cycles] periods, [amp] high, [len] long, turned by [deg]. */
+    private fun sine(len: Float, amp: Float, cycles: Float, deg: Float = 0f, seed: Int = 1): FloatArray {
+        val r = Random(seed); val out = ArrayList<Float>()
+        val n = (len / 3f).toInt(); val a = deg * PI.toFloat() / 180f
+        for (k in 0..n) {
+            val t = k / n.toFloat()
+            val x = len * t; val y = amp * (1f + (r.nextFloat() - 0.5f) * 0.12f) * sin(2 * PI * cycles * t).toFloat() + (r.nextFloat() - 0.5f) * 1.5f
+            out += 100f + x * cos(a) - y * sin(a); out += 300f + x * sin(a) + y * cos(a)
+        }
+        return out.toFloatArray()
+    }
+
+    @Test fun waves() {
+        for ((cyc, deg) in listOf(1.5f to 0f, 2f to 0f, 3f to 10f, 4f to -30f, 2.5f to 90f)) for (seed in 1..3) {
+            val s = rec(sine(480f, 40f, cyc, deg, seed))
+            assertTrue("$cyc waves at $deg° (seed $seed): got ${s?.name}", s is WaveShape)
+            s as WaveShape
+            assertEquals("cycles", cyc, s.cycles, 0.01f)
+            assertEquals("height", 40f, abs(s.amp), 8f)
+        }
+    }
+
+    @Test fun looseClosedShapes() {
+        // the end stops short of the start (a gap of ~20% of the way round)
+        var s = rec(draw(100f, 100f, 400f, 100f, 400f, 300f, 100f, 300f, 100f, 160f))
+        assertTrue("short end: got ${s?.name}", s is RectShape)
+        // the end runs on past the start, along the first side
+        s = rec(draw(100f, 100f, 400f, 100f, 400f, 300f, 100f, 300f, 100f, 100f, 180f, 104f))
+        assertTrue("overshoot: got ${s?.name}", s is RectShape)
+        s = rec(draw(200f, 100f, 350f, 360f, 50f, 360f, 200f, 100f, 260f, 205f))
+        assertTrue("triangle overshoot: got ${s?.name}", s != null && s.closed)
+    }
+
+    @Test fun arcIsNotAWave() {
+        val s = rec(sine(400f, 60f, 0.5f))
+        assertTrue("got ${s?.name}", s !is WaveShape)
+    }
+
+    @Test fun zigzagIsNotAWave() {
+        val v = ArrayList<Float>()
+        for (i in 0..8) { v += 100f + 50f * i; v += 200f + if (i % 2 == 0) 0f else 40f }
+        val s = rec(draw(*v.toFloatArray(), wobble = 0.5f, jitter = 0.5f))
+        assertTrue("got ${s?.name}", s is PolyShape)
+    }
+
     @Test fun zigzagIsNotALine() {
         // 6 teeth, amplitude 20 on a 480 long chord (about 4%): a spring, not a line.
         val v = ArrayList<Float>()

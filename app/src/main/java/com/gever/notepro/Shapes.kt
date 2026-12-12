@@ -120,6 +120,7 @@ sealed class Shape {
                 "rect" -> RectShape(p[0], p[1], p[2], p[3], p[4])
                 "regular" -> RegularShape(o.getInt("n"), p[0], p[1], p[2], p[3])
                 "poly" -> PolyShape(p, o.getBoolean("c"), o.optString("name", ""))
+                "wave" -> WaveShape(p[0], p[1], p[2], p[3], p[4], p[5])
                 else -> null
             }?.also { if (o.has("id")) it.id = o.getLong("id") }
         }.getOrNull()
@@ -528,6 +529,56 @@ class PolyShape(var pts: FloatArray, override val closed: Boolean, private var l
     override fun toJson() = json("poly", pts).put("c", closed).put("name", label).put("id", id)
 }
 
+/**
+ * A wave (owner, 2026-12-12 #7): [cycles] sine periods from (x1, y1) to (x2, y2), [amp] page units to the left
+ * of the direction of travel (negative = first bulge to the right). Handles: start, end, the first crest (height),
+ * the last crest (more / fewer waves).
+ */
+class WaveShape(var x1: Float, var y1: Float, var x2: Float, var y2: Float, var amp: Float, var cycles: Float) : Shape() {
+    override val name get() = "גל"
+    override val closed get() = false
+    override fun copy() = WaveShape(x1, y1, x2, y2, amp, cycles).also { it.id = id }
+    private fun len() = hypot(x2 - x1, y2 - y1).coerceAtLeast(1e-3f)
+    /** Point at fraction t of the way, shifted sideways by the sine. */
+    private fun at(t: Float): FloatArray {
+        val l = len(); val ux = (x2 - x1) / l; val uy = (y2 - y1) / l
+        val off = amp * kotlin.math.sin(2.0 * Math.PI * cycles * t).toFloat()
+        return floatArrayOf(x1 + (x2 - x1) * t + uy * off, y1 + (y2 - y1) * t - ux * off)
+    }
+    override fun outline(step: Float): FloatArray {
+        val n = ((len() + abs(amp) * 4 * cycles) / step.coerceAtLeast(0.5f)).toInt().coerceIn(16, 2000)
+        val o = FloatArray(2 * (n + 1))
+        for (k in 0..n) { val q = at(k.toFloat() / n); o[2 * k] = q[0]; o[2 * k + 1] = q[1] }
+        return o
+    }
+    override fun handles(): FloatArray {
+        val c = at(0.25f / cycles); val e = at(1f - 0.25f / cycles)
+        return floatArrayOf(x1, y1, x2, y2, c[0], c[1], e[0], e[1])
+    }
+    override fun moveHandle(i: Int, x: Float, y: Float) {
+        when (i) {
+            0 -> { x1 = x; y1 = y }
+            1 -> { x2 = x; y2 = y }
+            2 -> { val l = len(); val ux = (x2 - x1) / l; val uy = (y2 - y1) / l
+                amp = (x - x1) * uy - (y - y1) * ux }            // sideways distance from the axis
+            3 -> { val l = len(); val ux = (x2 - x1) / l; val uy = (y2 - y1) / l
+                val along = ((x - x1) * ux + (y - y1) * uy) / l    // where the last crest is dragged to, 0..1
+                val half = ((1f - along).coerceAtLeast(0.02f))     // = 0.25 / cycles
+                cycles = (0.25f / half).coerceIn(0.5f, 40f).let { (it * 2).roundToInt() / 2f }.coerceAtLeast(0.5f) }
+        }
+    }
+    override fun transform(ax: Float, ay: Float, k: Float, dx: Float, dy: Float) {
+        x1 = ax + (x1 - ax) * k + dx; y1 = ay + (y1 - ay) * k + dy; x2 = ax + (x2 - ax) * k + dx; y2 = ay + (y2 - ay) * k + dy; amp *= k
+    }
+    override fun rotate(a: Float, cx: Float, cy: Float) { val q = floatArrayOf(x1, y1, x2, y2); rotatePts(q, a, cx, cy); x1 = q[0]; y1 = q[1]; x2 = q[2]; y2 = q[3] }
+    override fun mirror(c: Float, horizontal: Boolean) {
+        if (horizontal) { x1 = 2 * c - x1; x2 = 2 * c - x2 } else { y1 = 2 * c - y1; y2 = 2 * c - y2 }
+        amp = -amp
+    }
+    override fun center() = floatArrayOf((x1 + x2) / 2, (y1 + y2) / 2)
+    override fun toJson() = json("wave", floatArrayOf(x1, y1, x2, y2, amp, cycles)).put("id", id)
+}
+
 // ======================================================================================
 // Recognition: a hand-drawn stroke -> the shape it most likely is, preferring the "perfect"
 // variant (circle, square, equilateral / isosceles / right triangle, regular polygon ...) when close.
@@ -547,7 +598,18 @@ object ShapeRecognizer {
         val p = resample(raw, (len / (3 * u)).toInt().coerceIn(96, 600))
         arrow(p, len, u)?.let { return it }
         val gap = hypot(p[0] - p[p.size - 2], p[1] - p[p.size - 1])
-        return if (gap < max(0.2f * len, 10 * u) && len > 1.8f * diag) closedShape(p, len, diag, u) else openShape(p, len, diag, u)
+        // Closed shapes drawn loosely (owner, 2026-12-12 #7): the end ran on past the start, or stopped a bit short
+        // of it after passing close by. Cut the stroke where it came back nearest to its start.
+        if (len > 2.2f * diag) {
+            val n = p.size / 2; var best = -1; var bd = Float.MAX_VALUE
+            for (k in (n * 0.6f).toInt() until n) { val dd = hypot(p[2 * k] - p[0], p[2 * k + 1] - p[1]); if (dd < bd) { bd = dd; best = k } }
+            if (best in 1 until n - 2 && bd < gap - 6 * u && bd < max(0.08f * len, 12 * u)) {
+                val q = p.copyOf(2 * (best + 1))
+                closedShape(q, pathLength(q), diag, u)?.let { return it }
+            }
+        }
+        if (gap < max(0.25f * len, 10 * u) && len > 1.8f * diag) return closedShape(p, len, diag, u)
+        return openShape(p, len, diag, u)
     }
 
     // ---------------- open strokes: line or polyline ----------------
@@ -561,6 +623,12 @@ object ShapeRecognizer {
         // A zigzag (a spring, a resistor) crosses its chord again and again: never flatten it into a line.
         val zig = crossings(p, x0, y0, x1, y1, max(0.015f * chord, 3 * u)) >= 3
         if (!zig && maxDev <= max(0.06f * chord, 5 * u)) return snapLine(LineShape(x0, y0, x1, y1))
+        // A broken line (straight sides) first; if it is not one, a round wiggle may be a wave; an arc stays freehand.
+        return brokenLine(p, len, diag, u, zig) ?: wave(p, u)
+    }
+
+    private fun brokenLine(p: FloatArray, len: Float, diag: Float, u: Float, zig: Boolean): Shape? {
+        val n = p.size / 2
         val idx = mutableListOf(0); dp(p, 0, n - 1, if (zig) max(0.02f * len, 3 * u) else max(0.045f * len, 4 * u), idx); idx += n - 1
         var v = idx.sorted().flatMap { listOf(p[2 * it], p[2 * it + 1]) }.toFloatArray()
         v = mergeStraight(v, false, 160f)
@@ -568,8 +636,49 @@ object ShapeRecognizer {
         if (segs !in 2..(if (zig) 16 else 8)) return null
         for (k in 0 until segs) if (hypot(v[2 * k + 2] - v[2 * k], v[2 * k + 3] - v[2 * k + 1]) < 12 * u) return null
         if (meanDistToPoly(p, v, false) / diag > 0.025f) return null
-        if (!segmentsStraight(p, v, false, 0.06f, u)) return null      // an arc or a curve stays freehand
+        if (!segmentsStraight(p, v, false, 0.06f, u)) return null
         return PolyShape(v, false, "קו שבור")
+    }
+
+    /**
+     * A wave (owner, 2026-12-12 #7): the stroke goes one way along its chord, swings to both sides at least three
+     * times with about the same height, and is round, not a zigzag. Fitted as a sine with a whole number of half waves.
+     */
+    internal fun wave(p: FloatArray, u: Float): WaveShape? {
+        val n = p.size / 2
+        val x0 = p[0]; val y0 = p[1]; val x1 = p[2 * n - 2]; val y1 = p[2 * n - 1]
+        val l = hypot(x1 - x0, y1 - y0); if (l < 30 * u) return null
+        val ux = (x1 - x0) / l; val uy = (y1 - y0) / l
+        // along (0..1) and sideways offset of every point; it must keep going forward
+        val t = FloatArray(n); val o = FloatArray(n)
+        var back = 0f
+        for (k in 0 until n) {
+            val dx = p[2 * k] - x0; val dy = p[2 * k + 1] - y0
+            t[k] = (dx * ux + dy * uy) / l; o[k] = dx * uy - dy * ux
+            if (k > 0 && t[k] < t[k - 1]) back += t[k - 1] - t[k]
+        }
+        if (back > 0.08f) return null
+        // half waves: runs on one side of the axis; each needs a real crest
+        val tol = max(0.02f * l, 2.5f * u)
+        val crests = ArrayList<Float>(); var side = 0; var peak = 0f
+        for (k in 0 until n) {
+            val s = if (o[k] > tol) 1 else if (o[k] < -tol) -1 else 0
+            if (s != 0 && s != side) { if (side != 0) crests += peak; side = s; peak = 0f }
+            if (s != 0) peak = if (abs(o[k]) > abs(peak)) o[k] else peak
+        }
+        if (side != 0) crests += peak
+        if (crests.size < 3) return null
+        val mean = crests.map { abs(it) }.average().toFloat()
+        if (mean < 6 * u || mean > 0.6f * l) return null
+        if (crests.any { abs(it) < 0.45f * mean || abs(it) > 1.8f * mean }) return null   // crests of about one height
+        val cycles = crests.size / 2f
+        val amp = if (crests[0] > 0) mean else -mean
+        val w = WaveShape(x0, y0, x1, y1, amp, cycles)
+        // the drawn line must stay near the ideal wave
+        var err = 0f
+        for (k in 0 until n) err += abs(o[k] - amp * kotlin.math.sin(2.0 * Math.PI * cycles * t[k]).toFloat())
+        if (err / n > 0.4f * mean) return null
+        return w
     }
 
     /** How many times the stroke swaps sides of the line (x0,y0)-(x1,y1), counting only excursions beyond [tol]. */
