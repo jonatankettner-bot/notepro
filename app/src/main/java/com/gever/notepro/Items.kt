@@ -97,9 +97,15 @@ class PageItem(
     var flip = false
     /** TEXT: paragraph style, index into TEXT_STYLES. */
     var style = 3
+    /** TEXT: own size in page units (0 = the style's size) and bold (-1 = the style's, 0 = no, 1 = yes). */
+    var size = 0f
+    var bold = -1
+
+    /** Fits the text box's height to its text (centre moves so the top stays). */
+    fun fitTextHeight() { val nh = TextArt.height(this); cy += (nh - h) / 2; h = nh }
 
     fun copy(newId: String = id) = PageItem(newId, type, cx, cy, w, h, rot, file, sticker, text, color).also {
-        it.group = group; it.locked = locked; it.flip = flip; it.style = style
+        it.group = group; it.locked = locked; it.flip = flip; it.style = style; it.size = size; it.bold = bold
     }
 
     /** Corners x,y: top-left, top-right, bottom-right, bottom-left (before rotation, in that order). */
@@ -119,7 +125,8 @@ class PageItem(
     fun toJson(): JSONObject = JSONObject().put("id", id).put("type", type.name).put("cx", cx.toDouble()).put("cy", cy.toDouble())
         .put("w", w.toDouble()).put("h", h.toDouble()).put("rot", rot.toDouble()).put("file", file).put("sticker", sticker)
         .put("text", text).put("color", color)
-        .apply { if (group != 0L) put("g", group); if (locked) put("lock", true); if (flip) put("flip", true); if (type == ItemType.TEXT || type == ItemType.NOTE) put("style", style) }
+        .apply { if (group != 0L) put("g", group); if (locked) put("lock", true); if (flip) put("flip", true); if (type == ItemType.TEXT || type == ItemType.NOTE) put("style", style)
+            if (size > 0f) put("sz", size.toDouble()); if (bold >= 0) put("b", bold) }
 
     companion object {
         fun fromJson(o: JSONObject): PageItem? = runCatching {
@@ -128,6 +135,7 @@ class PageItem(
                 o.optString("sticker"), o.optString("text"), o.optInt("color", NOTE_COLORS[0])).apply {
                 group = o.optLong("g", 0L); locked = o.optBoolean("lock", false); flip = o.optBoolean("flip", false)
                 style = o.optInt("style", if (type == ItemType.NOTE) 0 else 3)
+                size = o.optDouble("sz", 0.0).toFloat(); bold = o.optInt("b", -1)
             }
         }.getOrNull()
     }
@@ -236,15 +244,18 @@ object TextArt {
     private val cache = object : LinkedHashMap<String, StaticLayout>(64, 0.75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, StaticLayout>?) = size > 64
     }
-    fun layout(text: String, style: Int, color: Int, width: Float): StaticLayout = cache.getOrPut("$style|$color|${width.toInt()}|$text") {
+    fun layout(text: String, style: Int, color: Int, width: Float, size: Float = 0f, bold: Int = -1): StaticLayout =
+        cache.getOrPut("$style|$size|$bold|$color|${width.toInt()}|$text") {
         val st = TEXT_STYLES[style.coerceIn(0, TEXT_STYLES.size - 1)]
-        val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = st.second; this.color = color; typeface = if (st.third) Typeface.DEFAULT_BOLD else Typeface.DEFAULT }
+        val isBold = if (bold >= 0) bold == 1 else st.third
+        val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = if (size > 0f) size else st.second; this.color = color; typeface = if (isBold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT }
         val t = text.ifEmpty { " " }
         StaticLayout.Builder.obtain(t, 0, t.length, tp, width.toInt().coerceAtLeast(10))
             .setAlignment(Layout.Alignment.ALIGN_NORMAL).setTextDirection(android.text.TextDirectionHeuristics.FIRSTSTRONG_RTL)
             .setLineSpacing(0f, 1.15f).build()
     }
-    /** Height the box needs for its text. */
+    fun layout(it: PageItem): StaticLayout = layout(it.text, it.style, it.color, it.w, it.size, it.bold)
+    fun height(it: PageItem) = layout(it.text, it.style, INK, it.w, it.size, it.bold).height.toFloat() + 4f
     fun height(text: String, style: Int, width: Float) = layout(text, style, INK, width).height.toFloat() + 4f
 }
 
@@ -284,7 +295,7 @@ class ItemPainter(private val loadImage: (String) -> Bitmap?) {
                 if (b != null) c.drawBitmap(b, null, r, bmpPaint) else c.drawRect(r, missing)
             }
             ItemType.STICKER -> c.drawBitmap(StickerArt.bitmap(it.sticker), null, r, bmpPaint)
-            ItemType.TEXT -> { val lay = TextArt.layout(it.text, it.style, it.color, it.w); c.save(); c.clipRect(r); c.translate(r.left, r.top); lay.draw(c); c.restore() }
+            ItemType.TEXT -> { val lay = TextArt.layout(it); c.save(); c.clipRect(r); c.translate(r.left, r.top); lay.draw(c); c.restore() }
             ItemType.MATH -> {
                 val b = MathArt.bitmap(it.text, it.color)
                 if (b != null) c.drawBitmap(b, null, r, bmpPaint) else c.drawRect(r, missing)

@@ -117,7 +117,13 @@ class PdfBackgrounds(private val dir: () -> File?, private val onReady: () -> Un
     }
 
     /** A small picture right now, for thumbnails (library card, pages panel). */
-    fun renderSmall(bg: PdfBg, widthPx: Int): Bitmap? = cache.get(key(bg)) ?: render(bg, widthPx)
+    fun renderSmall(bg: PdfBg, widthPx: Int): Bitmap? {
+        cache.get(key(bg))?.let { return it }
+        // On the UI thread never wait for the renderer (it may be busy with a big page): ask for the page in the
+        // background and leave it out of this thumbnail; the next autosave has it (code-session handoff, 2026-12-12).
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) { get(bg, MIN_W.toFloat()); return null }
+        return render(bg, widthPx)
+    }
 
     private fun render(bg: PdfBg, widthPx: Int): Bitmap? = synchronized(lock) {
         if (closed) return null

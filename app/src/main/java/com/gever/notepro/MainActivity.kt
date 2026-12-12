@@ -200,7 +200,10 @@ class MainActivity : Activity() {
                         rows += SideRow(Glyph.STYLE, "צבע ותבנית") { notePanel(it, item) }
                         if (item.text.isNotEmpty()) rows += SideRow(Glyph.EDIT, "עריכת טקסט") { editNote(item) }   // old notes with typed text
                     }
-                    ItemType.TEXT -> rows += SideRow(Glyph.EDIT, "עריכה") { editText(item, isNew = false) }
+                    ItemType.TEXT -> {
+                        rows += SideRow(Glyph.STYLE, "סגנון") { textStylePopover(it) }
+                        rows += SideRow(Glyph.EDIT, "עריכה") { editText(item, isNew = false) }
+                    }
                     ItemType.MATH -> rows += SideRow(Glyph.EDIT, "עריכה") { mathDialog(item) }
                     else -> Unit
                 }
@@ -235,6 +238,7 @@ class MainActivity : Activity() {
         canvas.restoreItems(store.loadItems(meta.id))
         canvas.restorePdf(store.loadPdf(meta.id))
         canvas.restorePages(meta.pages, meta.bookmarks)
+        if (Prefs(this).reopenAtLast && !intent.hasExtra(EXTRA_IMPORT_PDF)) canvas.restoreViewState(prefs.str("view." + meta.id, ""))
         if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_IMPORT_PDF, false)) intent.data?.let { importPdf(it) }
         meta.opened = System.currentTimeMillis(); store.saveMeta(meta)
 
@@ -305,7 +309,10 @@ class MainActivity : Activity() {
         if (pill.translationX != tx) pill.translationX = tx
     }
 
-    override fun onPause() { super.onPause(); ui.removeCallbacks(autosave); save() }
+    override fun onPause() {
+        super.onPause(); ui.removeCallbacks(autosave); save()
+        if (::meta.isInitialized && canvas.width > 0) prefs.putStr("view." + meta.id, canvas.viewState())
+    }
 
     override fun onDestroy() { super.onDestroy(); canvas.releasePdf() }
 
@@ -820,9 +827,12 @@ class MainActivity : Activity() {
         dlg.show()
     }
 
+    /** Saves the selection to my stickers (owner, 2026-12-12 #1): the picture is only the picker's preview; the sticker
+     *  itself is kept as ink + items, so placed again it stays sharp and can be erased or edited. */
     private fun saveSelectionAsSticker() {
         val bmp = canvas.selectionBitmap() ?: return
-        MyStickers.save(this, bmp)
+        val f = MyStickers.save(this, bmp)
+        canvas.saveTargetsAsSticker(MyStickers.dir(this), f.nameWithoutExtension, store)
         Toast.makeText(this, "נשמר במדבקות שלי", Toast.LENGTH_SHORT).show()
     }
 
@@ -967,6 +977,9 @@ class MainActivity : Activity() {
         if (key.startsWith("file:")) {
             val src = java.io.File(MyStickers.dir(this), key.removePrefix("file:"))
             if (!src.exists()) return
+            // Saved as ink (since 2026-12-12): placed as strokes and items, sharp at any size and erasable.
+            if (java.io.File(MyStickers.dir(this), src.nameWithoutExtension + ".ink").exists() &&
+                canvas.placeInkSticker(MyStickers.dir(this), src.nameWithoutExtension, store)) return
             val name = java.util.UUID.randomUUID().toString() + ".png"
             src.copyTo(java.io.File(store.mediaDir(meta.id), name), overwrite = true)
             val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -1060,7 +1073,8 @@ class MainActivity : Activity() {
                     putStickerList("stk.fav", stickerList("stk.fav") + picked.filter { it !in stickerList("stk.fav") }); picked.clear()
                     Toast.makeText(this, "נוסף למועדפים", Toast.LENGTH_SHORT).show(); show() })
                 if (cat == 2) barRow.addView(chip("מחיקה", false) {
-                    for (k in picked) java.io.File(MyStickers.dir(this), k.removePrefix("file:")).delete(); picked.clear(); show() })
+                    for (k in picked) { val f = java.io.File(MyStickers.dir(this), k.removePrefix("file:")); f.delete()
+                        java.io.File(f.parentFile, f.nameWithoutExtension + ".ink").delete(); java.io.File(f.parentFile, f.nameWithoutExtension + ".json").delete() }; picked.clear(); show() })
                 barRow.addView(chip("ביטול", false) { picked.clear(); show() })
             }
         }
@@ -1077,6 +1091,87 @@ class MainActivity : Activity() {
 
     // ================= text boxes and formulas (lessons round 7) =================
     private val TEXT_COLORS = intArrayOf(INK, 0xFF1E63D6.toInt(), 0xFFE53935.toInt(), 0xFF2E7D32.toInt(), 0xFF7B3FC4.toInt(), 0xFFF57C00.toInt())
+
+    /**
+     * Text box style (owner, 2026-12-12 #5): colour and size in one popover, like the pens' row: colour swatches
+     * (+ the full colour popover), a size scale like the pen width slider, bold, and the paragraph styles.
+     * Every change shows at once on the selected text box.
+     */
+    private fun textStylePopover(anchor: View) {
+        val item = canvas.selItem?.takeIf { it.type == ItemType.TEXT } ?: return
+        fun sizeOf(it: PageItem) = if (it.size > 0f) it.size else TEXT_STYLES[it.style.coerceIn(0, TEXT_STYLES.size - 1)].second
+        fun boldOf(it: PageItem) = if (it.bold >= 0) it.bold == 1 else TEXT_STYLES[it.style.coerceIn(0, TEXT_STYLES.size - 1)].third
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL }
+        fun title(t: String) = TextView(this).apply {
+            text = t; textSize = 13f; setTextColor(SUB); textAlignment = View.TEXT_ALIGNMENT_VIEW_START; setPadding(dp(4), dp(10), dp(4), dp(4))
+        }
+        col.addView(TextView(this).apply { text = "סגנון טקסט"; textSize = 17f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); textAlignment = View.TEXT_ALIGNMENT_VIEW_START })
+        // colour
+        col.addView(title("צבע"))
+        val colors = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun buildColors() {
+            colors.removeAllViews()
+            val cur = canvas.selItem?.color ?: item.color
+            val list = (listOf(cur) + prefs.recentColors + TEXT_COLORS.toList()).distinct().take(8)
+            for (c in list) colors.addView(SwatchView(this, c, c == cur, chevron = false, radiusDp = 12f).apply {
+                setOnClickListener { canvas.changeSelectedItem { it.color = c }; prefs.addRecentColor(c); buildColors() }
+            }, LinearLayout.LayoutParams(dp(40), dp(40)))
+            colors.addView(FrameLayout(this).apply {
+                background = pressable(this@MainActivity, 12f); contentDescription = "עוד צבעים"
+                addView(HueWheel(this@MainActivity), FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
+                setOnClickListener { v ->
+                    ColorPopover(this@MainActivity, COLOR_PAGES, cur,
+                        onPick = { c -> canvas.changeSelectedItem { it.color = c }; prefs.addRecentColor(c); buildColors() },
+                        onEyedropper = {
+                            canvas.onColorPicked = { c -> if (c != null) { canvas.changeSelectedItem { it.color = c }; buildColors() } }
+                            canvas.startColorPick()
+                        },
+                        onCustom = { ColorPickerDialog(this@MainActivity, cur) { c -> canvas.changeSelectedItem { it.color = c }; buildColors() }.show() },
+                    ).show(v)
+                }
+            }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        }
+        buildColors()
+        col.addView(colors)
+        // size: the same step scale as the pen widths (steps of 2 page units, 10..88)
+        val sizeTitle = title("")
+        fun sizeLabel(v: Float) { sizeTitle.text = "גודל: " + v.toInt() }
+        sizeLabel(sizeOf(item))
+        col.addView(sizeTitle)
+        val sizeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val slider = StepSlider(this, 40, ((sizeOf(item) - 8f) / 2f).toInt().coerceIn(1, 40)) { v ->
+            val sz = 8f + v * 2f; sizeLabel(sz)
+            canvas.changeSelectedItem("size") { it.size = sz; it.fitTextHeight() }
+        }
+        sizeRow.addView(slider, LinearLayout.LayoutParams(dp(300), -2))
+        lateinit var boldChip: TextView
+        fun paintBold() {
+            val on = boldOf(canvas.selItem ?: item)
+            boldChip.setTextColor(if (on) ACCENT else ICON)
+            boldChip.background = rounded(if (on) ACCENT_SOFT else Color.TRANSPARENT, R_SMALL).apply { setStroke(dp(1), if (on) ACCENT else LINE) }
+        }
+        boldChip = TextView(this).apply {
+            text = "B"; textSize = 16f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            setOnClickListener { canvas.changeSelectedItem { it.bold = if (boldOf(it)) 0 else 1; it.fitTextHeight() }; paintBold() }
+        }
+        sizeRow.addView(boldChip, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(10) })
+        paintBold()
+        col.addView(sizeRow)
+        // paragraph styles: a starting point; the scale and B fine-tune it
+        col.addView(title("סגנון פסקה"))
+        val styles = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun buildStyles() {
+            styles.removeAllViews()
+            val cur = canvas.selItem ?: item
+            TEXT_STYLES.forEachIndexed { i, st -> styles.addView(chip(st.first, i == cur.style && cur.size == 0f) {
+                canvas.changeSelectedItem { it.style = i; it.size = 0f; it.bold = -1; it.fitTextHeight() }
+                sizeLabel(st.second); paintBold(); buildStyles()
+            }) }
+        }
+        buildStyles()
+        col.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(styles) })
+        showPopover(anchor, col, innerPadDp = 16)
+    }
 
     private fun colorRow(cur: Int, onPick: (Int) -> Unit): LinearLayout {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -1119,8 +1214,8 @@ class MainActivity : Activity() {
             .setPositiveButton("שמירה") { _, _ ->
                 val t = input.text.toString()
                 if (t.isBlank() && isNew) { canvas.deleteSelectedItem(); return@setPositiveButton }
-                canvas.changeSelectedItem { it.text = t; it.style = style; it.color = color
-                    val nh = TextArt.height(t, style, it.w); it.cy += (nh - it.h) / 2; it.h = nh }
+                canvas.changeSelectedItem { if (style != it.style) { it.size = 0f; it.bold = -1 }
+                    it.text = t; it.style = style; it.color = color; it.fitTextHeight() }
             }
             .setNegativeButton("ביטול") { _, _ -> if (isNew && item.text.isBlank()) canvas.deleteSelectedItem() }
             .create()

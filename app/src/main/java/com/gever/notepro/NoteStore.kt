@@ -161,6 +161,11 @@ class NoteStore(ctx: Context) {
         if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
     }
 
+    /** A stroke file outside a note (my stickers as ink). */
+    fun writeInkFile(f: File, strokes: List<Stroke>) = DataOutputStream(f.outputStream().buffered()).use { writeStrokes(it, strokes) }
+    fun readInkFile(f: File): List<Stroke> =
+        if (!f.exists()) emptyList() else try { DataInputStream(f.inputStream().buffered()).use { readStrokes(it) } } catch (_: Exception) { emptyList() }
+
     private fun writeStrokes(out: DataOutputStream, strokes: List<Stroke>) {
         out.writeInt(MAGIC); out.writeInt(2); out.writeInt(strokes.size)
         val p = StrokeInput()

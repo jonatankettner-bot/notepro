@@ -234,6 +234,28 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         tx = (w - PAGE_W * s) / 2f
         ty = if (oldw == 0) maxTy() else -worldTop * s
         clampAndApply()
+        if (oldw == 0) pendingView?.let { pendingView = null; applyViewState(it) }
+    }
+
+    // ---- reopen where the note was left (owner, 2026-12-12) ----
+    private var pendingView: String? = null
+
+    /** "zoom,worldX,worldY": the zoom relative to fit and the page point at the screen's top-left corner. */
+    fun viewState(): String = "${s / fitScale},${-tx / s},${-ty / s}"
+
+    /** Restores [viewState]; before the first layout it waits for the size. */
+    fun restoreViewState(v: String?) {
+        if (v.isNullOrEmpty()) return
+        if (width == 0 || fitScale == 0f) { pendingView = v; return }
+        applyViewState(v)
+    }
+
+    private fun applyViewState(v: String) {
+        val p = v.split(',').mapNotNull { it.toFloatOrNull() }
+        if (p.size != 3) return
+        s = fitScale * p[0].coerceIn(0.5f, 5f)
+        tx = -p[1] * s; ty = -p[2] * s
+        clampAndApply(); layer.invalidate()
     }
 
     private fun clampAndApply() {
@@ -696,7 +718,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         // Connectors follow the shapes they join, in the same undo step.
         val ch = rerouteConnectors()
         val act = if (ch.isEmpty()) a else Act.Group(listOf(a, connEdit(ch.map { it.first to it.second })))
-        undoS.addLast(act); redoS.clear(); dirty = true; onHistoryChanged?.invoke()
+        undoS.addLast(act); redoS.clear(); dirty = true; lastMergeKey = null; onHistoryChanged?.invoke()
     }
 
     // ================= connectors (lessons round 3) =================
@@ -1581,10 +1603,20 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     }
 
     /** Changes the selected item (text, colour ...) as one undo step. */
-    fun changeSelectedItem(f: (PageItem) -> Unit) {
+    /** Changes the selected item, one undo step. [merge]: joins the previous step if it was the same kind of change
+     *  to the same item (a slider being dragged makes one undo step, not dozens). */
+    fun changeSelectedItem(merge: String? = null, f: (PageItem) -> Unit) {
         val it = selItem ?: return
+        val key = merge?.let { k -> k + "|" + it.id }
+        val last = undoS.lastOrNull()
+        if (key != null && key == lastMergeKey && last is Act.Items) {
+            f(it); undoS.removeLast(); undoS.addLast(Act.Items(last.before, snapshotItems())); dirty = true
+            notifyItem(); layer.invalidate(); return
+        }
         val before = snapshotItems(); f(it); pushItems(before)
+        lastMergeKey = key
     }
+    private var lastMergeKey: String? = null
 
     fun deleteSelectedItem() {
         val it = selItem ?: return
@@ -1784,7 +1816,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         iDrag = IDrag.NONE
         val before = iBefore
         val inkAct = commitNoteInk()
-        selItem?.takeIf { iChanged && it.type == ItemType.TEXT }?.let { val nh = TextArt.height(it.text, it.style, it.w); it.cy += (nh - it.h) / 2; it.h = nh }
+        selItem?.takeIf { iChanged && it.type == ItemType.TEXT }?.let { it.fitTextHeight() }
         if (iChanged && before != null) {
             selItem?.let { growPagesForRect(it.bounds()) }
             val itemsAct = Act.Items(before, snapshotItems())
@@ -2279,11 +2311,60 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     }
 
     /** Pastes the clipboard with its top-left corner at the screen point (sx, sy), or centred on the screen; it stays selected. */
-    fun paste(sx: Float = Float.NaN, sy: Float = Float.NaN) {
-        val c = clipboard ?: return
+    fun paste(sx: Float = Float.NaN, sy: Float = Float.NaN) { placeClip(clipboard ?: return, sx, sy, null) }
+
+    // ---- my stickers as ink (owner, 2026-12-12 #1): a saved selection stays strokes and items, not a picture ----
+    /** Writes what the menu acts on as a sticker: [base].ink (strokes), [base].json (shapes, groups, items) and
+     *  pictures' files next to them. False when there is nothing. */
+    fun saveTargetsAsSticker(dir: java.io.File, base: String, store: NoteStore): Boolean {
+        val sts = targetStrokes(); val its = targetItems()
+        if (targetBounds(sts, its) == null) return false
+        val ordered = strokes.filter { st -> sts.any { it === st } }
+        store.writeInkFile(java.io.File(dir, "$base.ink"), ordered)
+        val o = org.json.JSONObject()
+        val sh = org.json.JSONArray()
+        ordered.forEachIndexed { k, st ->
+            shapes[st]?.let { sh.put(it.toJson().put("i", k)) }
+            strokeGroup[st]?.let { g -> sh.put(org.json.JSONObject().put("t", "meta").put("i", k).put("g", g)) }
+        }
+        o.put("shapes", sh)
+        val ia = org.json.JSONArray()
+        for (it in its) {
+            ia.put(it.toJson())
+            if (it.file.isNotEmpty()) mediaDir?.let { m -> val src = java.io.File(m, it.file); val dst = java.io.File(dir, it.file)
+                if (src.exists() && !dst.exists()) runCatching { src.copyTo(dst) } }
+        }
+        o.put("items", ia)
+        java.io.File(dir, "$base.json").writeText(o.toString())
+        return true
+    }
+
+    /** Places a sticker saved by [saveTargetsAsSticker] on a free spot, as editable ink; it stays selected. */
+    fun placeInkSticker(dir: java.io.File, base: String, store: NoteStore): Boolean {
+        val sts = store.readInkFile(java.io.File(dir, "$base.ink"))
+        val shp = HashMap<Int, Shape>(); val grp = HashMap<Int, Long>(); val its = ArrayList<PageItem>()
+        runCatching {
+            val o = org.json.JSONObject(java.io.File(dir, "$base.json").readText())
+            val a = o.optJSONArray("shapes") ?: org.json.JSONArray()
+            for (k in 0 until a.length()) { val e = a.getJSONObject(k); val i = e.getInt("i")
+                if (e.optString("t") == "meta") grp[i] = e.getLong("g") else Shape.fromJson(e)?.let { shp[i] = it } }
+            val ia = o.optJSONArray("items") ?: org.json.JSONArray()
+            for (k in 0 until ia.length()) PageItem.fromJson(ia.getJSONObject(k))?.let { its += it }
+        }
+        if (sts.isEmpty() && its.isEmpty()) return false
+        val b = RectF(); var first = true
+        for (st in sts) { val r = boundsOf(st); if (first) b.set(r) else b.union(r); first = false }
+        for (it in its) { val r = it.bounds(); if (first) b.set(r) else b.union(r); first = false }
+        val spot = freeSpot(b.width(), b.height())
+        placeClip(Clip(sts, shp, grp, its, dir, b), Float.NaN, Float.NaN, spot)
+        return true
+    }
+
+    /** Puts [c] down: top-left corner at screen point (sx, sy), or centred on [centre] (page units), or the screen. */
+    private fun placeClip(c: Clip, sx: Float, sy: Float, centre: FloatArray?) {
         exitEdit(); deselectItem(); clearSelection()
         val atPoint = !sx.isNaN()
-        val t = if (atPoint) toWorld(sx, sy) else visibleCenter()
+        val t = if (atPoint) toWorld(sx, sy) else centre ?: visibleCenter()
         val hw = c.bounds.width() / 2
         // At a tapped point the clip's top-left corner goes there (like Notability); otherwise centred on the screen.
         val wantX = if (atPoint) t[0] + hw else t[0]
