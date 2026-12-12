@@ -309,6 +309,12 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
 
     private fun onInput(e: MotionEvent): Boolean {
         val action = e.actionMasked
+        // The pen touching the page stops a running fling at once (owner, lessons 2026-12-12 #8, like Notability):
+        // a finger already did, the pen did not, so the page kept scrolling under fresh ink.
+        if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) &&
+            isPen(e.getToolType(e.actionIndex)) && !scroller.isFinished) {
+            scroller.forceFinished(true); removeCallbacks(flingStep)
+        }
         if (picking && action == MotionEvent.ACTION_DOWN) {
             picking = false; pickSwallow = true
             onColorPicked?.invoke(colorAt(e.x, e.y))
@@ -425,6 +431,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             lassoActive = true; lassoDown(e.getX(idx), e.getY(idx)); return
         }
         if (!selEmpty()) clearSelection()          // writing / erasing elsewhere ends the selection
+        freeAfterSnap = false; snapLine = false
         erasing = tool == Tool.ERASER || button
         eraseFromTool = tool == Tool.ERASER && !button
         val lt = lineTool
@@ -476,7 +483,16 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                     eraseAt(e.getX(idx), e.getY(idx))
                     showEraserAt(e.getX(idx), e.getY(idx))
                 } else if (live != null) {
-                    liveMove(e.getX(idx), e.getY(idx))          // snapped: the pen now shapes the shape
+                    for (h in 0 until e.historySize) addLive(e.getHistoricalX(idx, h), e.getHistoricalY(idx, h), e.getHistoricalPressure(idx, h))
+                    addLive(e.getX(idx), e.getY(idx), e.getPressure(idx))
+                    if (snapLine && leftCorner(e.getX(idx), e.getY(idx))) unsnap(e.getX(idx), e.getY(idx))
+                    else liveMove(e.getX(idx), e.getY(idx))          // snapped: the pen now shapes the shape
+                } else if (freeAfterSnap) {
+                    // A corner pause had snapped the first side: the pen went on drawing, so this is ink again.
+                    for (h in 0 until e.historySize) addLive(e.getHistoricalX(idx, h), e.getHistoricalY(idx, h), e.getHistoricalPressure(idx, h))
+                    addLive(e.getX(idx), e.getY(idx), e.getPressure(idx))
+                    preview = rawStroke(); layer.invalidate()
+                    if (kotlin.math.hypot(e.getX(idx) - holdX, e.getY(idx) - holdY) > 6 * d) armHold(e.getX(idx), e.getY(idx))
                 } else {
                     val id = currentId ?: return
                     if (grabPending && kotlin.math.hypot(e.getX(idx) - grabX, e.getY(idx) - grabY) > 6 * d) {
@@ -504,7 +520,16 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         // A short tap on a handle neither grabs nor leaves a dot; the handles stay.
         val cancel = canceled || grabPending
         cancelGrab()
+        if (freeAfterSnap) {
+            freeAfterSnap = false; snapLine = false
+            val st = if (canceled) null else rawStroke()
+            preview = null
+            if (st != null) { strokes.add(st); growPagesFor(listOf(st)); push(Act.Add(st)) }
+            currentId = null; penPointer = -1; layer.invalidate()
+            return
+        }
         if (live != null) {
+            snapLine = false
             if (canceled) cancelLive() else commitLive()
             currentId = null; penPointer = -1
             return
@@ -987,11 +1012,28 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
 
     /** The pen has rested: if the stroke so far looks like a shape, replace it by the perfect one. */
     private fun trySnap() {
-        val id = currentId ?: return
+        val id = currentId
+        if (id == null && !freeAfterSnap) return
         if (penPointer == -1 || live != null || erasing || livePts.size < 12) return
         val sh = ShapeRecognizer.recognize(livePts.toFloatArray(), u) ?: return
-        ink.cancelStroke(id); currentId = null
+        if (id != null) ink.cancelStroke(id)
+        currentId = null; freeAfterSnap = false
         live = sh
+        // A plain straight line may only be the first side of a polygon with a pause at the corner: remember where
+        // the pen was and the line's direction, so going on to draw the next side turns it back into ink (unsnap).
+        // The same for an open broken line (a pause at the 2nd, 3rd ... corner): its last side gives the direction.
+        val lastSide: FloatArray? = when {
+            sh is LineShape && sh.kind == LineKind.STRAIGHT && sh.startEnd == LineEnd.NONE && sh.endEnd == LineEnd.NONE ->
+                floatArrayOf(sh.x1, sh.y1, sh.x2, sh.y2)
+            sh is PolyShape && !sh.closed && sh.pts.size >= 6 -> sh.pts.let { q -> floatArrayOf(q[q.size - 4], q[q.size - 3], q[q.size - 2], q[q.size - 1]) }
+            else -> null
+        }
+        snapLine = lastSide != null
+        if (lastSide != null) {
+            snapPX = livePts[livePts.size - 2]; snapPY = livePts[livePts.size - 1]
+            val len = kotlin.math.hypot(lastSide[2] - lastSide[0], lastSide[3] - lastSide[1]).coerceAtLeast(1e-3f)
+            snapDX = (lastSide[2] - lastSide[0]) / len; snapDY = (lastSide[3] - lastSide[1]) / len
+        }
         livePressure = livePress.sorted().let { if (it.isEmpty()) 0.5f else it[it.size / 2] }.coerceIn(0.05f, 1f)
         // The pen now holds the nearest handle: moving it changes that dimension until the pen lifts.
         val px = livePts[livePts.size - 2]; val py = livePts[livePts.size - 1]
@@ -1029,6 +1071,35 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     }
 
     private fun cancelLive() { live = null; preview = null; guides.clear(); magnet = null; dragH = NO_DRAG; layer.invalidate() }
+
+    // ---- corner pause (lessons 2026-12-12 #7): a line snapped by resting at a corner turns back into ink ----
+    /** True after an unsnap: the stroke goes on as ink (raw points in livePts, shown as [preview]). */
+    private var freeAfterSnap = false
+    /** The live shape is a plain straight line snapped by a rest (could be a polygon's first side). */
+    private var snapLine = false
+    private var snapPX = 0f; private var snapPY = 0f; private var snapDX = 1f; private var snapDY = 0f
+
+    /** The pen went on, far from where it rested and clearly off the line's direction: the next side of a shape. */
+    private fun leftCorner(sx: Float, sy: Float): Boolean {
+        val w = toWorld(sx, sy)
+        val vx = w[0] - snapPX; val vy = w[1] - snapPY
+        val dist = kotlin.math.hypot(vx, vy)
+        if (dist < 48 * u) return false
+        val side = kotlin.math.abs(vx * snapDY - vy * snapDX) / dist     // sin of the angle to the line
+        return side > 0.57f                                               // more than ~35 degrees off
+    }
+
+    private fun unsnap(sx: Float, sy: Float) {
+        live = null; snapLine = false; guides.clear(); magnet = null; dragH = NO_DRAG
+        freeAfterSnap = true
+        preview = rawStroke()
+        armHold(sx, sy)
+        layer.invalidate()
+    }
+
+    /** The raw pen path so far as one ink stroke (constant pressure, like a snapped shape's outline). */
+    private fun rawStroke(): Stroke? =
+        if (livePts.size < 4) null else strokeOf(PolyShape(livePts.toFloatArray(), false, ""), strokeBrush ?: brush(), livePressure)
 
     /** Builds the ink stroke of a shape: its outline as inputs with one constant pressure. */
     private fun strokeOf(sh: Shape, brush0: Brush, pressure: Float): Stroke? = runCatching {
@@ -2420,6 +2491,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         private var lastScale = 0f; private var scaleChangedAt = 0L
         private val region = RectF()
         private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        private val CACHE_CALM_MS = 2500L
         private val cacheRetry = Runnable { invalidate() }
 
         /** A page plus half the gap around it and a margin at the sides: what its picture holds. */
@@ -2477,13 +2549,18 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             val w = ((PAGE_W + 80f) * s).toInt(); val h = ((PAGE_H + GAP) * s).toInt()
             if (w.toLong() * h > 14_000_000L) { dropCache(i); return false }       // zoomed far in: too big to keep
             var pc = pageCache[i]
-            val calm = now - (sigChangedAt[i] ?: 0L) > 260 && now - scaleChangedAt > 200
+            // Rebuilding a page picture and uploading it to the GPU costs a long frame. While the page is being written
+            // on, draw it directly (as when zoomed in: 0 % janky frames) and rebuild only once it has been still for a
+            // while and the pen is up (lessons 2026-12-11 §14.1: rebuilding after every stroke = 15 % janky frames).
+            val contentAge = now - (sigChangedAt[i] ?: 0L)
+            val calm = contentAge > CACHE_CALM_MS && now - scaleChangedAt > 200 && penPointer == -1
             val fresh = pc != null && pc.sig == sig && kotlin.math.abs(pc.scale / s - 1f) < 0.01f
             if (!fresh) {
                 if (calm) {
                     pc = buildCache(i, sig, w, h) ?: return false
                 } else {
-                    removeCallbacks(cacheRetry); postDelayed(cacheRetry, 280)
+                    val wait = if (now - scaleChangedAt <= 200) 280L else (CACHE_CALM_MS - contentAge).coerceIn(50L, CACHE_CALM_MS) + 30L
+                    removeCallbacks(cacheRetry); postDelayed(cacheRetry, wait)
                     // Same content, only the zoom moved (pinch in progress): stretch the old picture for now.
                     if (pc == null || pc.sig != sig) return false
                 }
@@ -2545,7 +2622,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 if (top > visBottom || top + PAGE_H < visTop) continue
                 pageRegion(i, region)
                 val sig = pageSig(i, region, moving)
-                if (sig != lastSig[i]) { lastSig[i] = sig; sigChangedAt[i] = now }
+                // A page seen for the first time is not "being edited": only a real change delays its picture.
+                if (sig != lastSig[i]) { sigChangedAt[i] = if (lastSig[i] == null) 0L else now; lastSig[i] = sig }
                 if (!drawCached(c, i, sig, now)) {
                     c.save(); c.concat(m); c.clipRect(region); drawPageContent(c, i, m, moving, visLeft, visRight); c.restore()
                 }

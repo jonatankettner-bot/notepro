@@ -976,7 +976,10 @@ class MainActivity : Activity() {
         val chipScroll = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }
         val grid = GridLayout(this).apply { columnCount = 5 }
         val gridScroll = android.widget.ScrollView(this).apply { addView(grid) }
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE }
+        // Multi-select actions (lessons 2026-12-12 #2): a count line, then the action chips in their own row that
+        // scrolls sideways, so a chip is never squeezed until its label disappears.
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        val barRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val tabs = listOf("★ מועדפים", "אחרונים", "שלי") + STICKERS.map { it.first }
         var cat = if (stickerList("stk.fav").isNotEmpty()) 0 else 3
         val picked = LinkedHashSet<String>()
@@ -1017,25 +1020,30 @@ class MainActivity : Activity() {
                 textSize = 13f; setTextColor(SUB); setPadding(dp(8), dp(16), dp(8), dp(16))
             })
             for (k in ks) grid.addView(cell(k))
-            bar.removeAllViews()
+            bar.removeAllViews(); barRow.removeAllViews()
             bar.visibility = if (picked.isEmpty()) View.GONE else View.VISIBLE
             if (picked.isNotEmpty()) {
-                bar.addView(TextView(this).apply { text = "${picked.size} נבחרו"; textSize = 14f; setTextColor(INK); setPadding(dp(6), 0, dp(10), 0) })
-                bar.addView(chip("➕ הוספה", true) { val ks2 = picked.toList(); picked.clear(); for (k in ks2) insertSticker(k); show() })
-                if (cat == 0) bar.addView(chip("הסרה מהמועדפים", false) {
+                bar.addView(TextView(this).apply {
+                    text = if (picked.size == 1) "מדבקה אחת נבחרה" else "${picked.size} מדבקות נבחרו"
+                    textSize = 13f; setTextColor(SUB); setPadding(dp(6), 0, dp(6), dp(4)); textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                })
+                bar.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(barRow) },
+                    LinearLayout.LayoutParams(-1, -2))
+                barRow.addView(chip("➕ הוספה", true) { val ks2 = picked.toList(); picked.clear(); for (k in ks2) insertSticker(k); show() })
+                if (cat == 0) barRow.addView(chip("הסרה מהמועדפים", false) {
                     putStickerList("stk.fav", stickerList("stk.fav").filter { it !in picked }); picked.clear(); show() })
-                else bar.addView(chip("☆ למועדפים", false) {
+                else barRow.addView(chip("☆ למועדפים", false) {
                     putStickerList("stk.fav", stickerList("stk.fav") + picked.filter { it !in stickerList("stk.fav") }); picked.clear()
                     Toast.makeText(this, "נוסף למועדפים", Toast.LENGTH_SHORT).show(); show() })
-                if (cat == 2) bar.addView(chip("מחיקה", false) {
+                if (cat == 2) barRow.addView(chip("מחיקה", false) {
                     for (k in picked) java.io.File(MyStickers.dir(this), k.removePrefix("file:")).delete(); picked.clear(); show() })
-                bar.addView(chip("ביטול", false) { picked.clear(); show() })
+                barRow.addView(chip("ביטול", false) { picked.clear(); show() })
             }
         }
         show()
         col.addView(chipScroll, LinearLayout.LayoutParams(dp(72 * 5), -2).apply { topMargin = dp(8); bottomMargin = dp(6) })
         col.addView(gridScroll, LinearLayout.LayoutParams(dp(72 * 5), dp(300)))
-        col.addView(bar, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+        col.addView(bar, LinearLayout.LayoutParams(dp(72 * 5), -2).apply { topMargin = dp(6) })
         col.addView(TextView(this).apply { text = "מדבקות 3D: Fluent Emoji של Microsoft (רישיון MIT)"; textSize = 10f; setTextColor(SUB) },
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
         showPopover(anchor, col)
@@ -1170,28 +1178,39 @@ class MainActivity : Activity() {
         val colors = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val grid = GridLayout(this).apply { columnCount = 4 }
         lateinit var build: () -> Unit
+        // The note this panel just placed (owner, 2026-12-12 #4): it stays selected with its handles, and while it
+        // is still selected every colour / paper tap in the panel restyles it instead of adding another note.
+        // A touch anywhere else on the page deselects it; the next tap then adds a new note.
+        var placed: PageItem? = null
+        fun placedLive() = placed?.takeIf { p -> canvas.selItem === p }
         fun place(tpl: Int) {
             if (target != null) { canvas.changeSelectedItem { it.color = color; it.style = tpl }; build(); return }
             prefs.putInt("note.color", color); prefs.putInt("note.tpl", tpl)
-            val sz = 300f
+            if (placedLive() != null) { canvas.changeSelectedItem { it.color = color; it.style = tpl }; build(); return }
+            val sz = NoteTemplate.BASE_W
             val c = canvas.freeSpot(sz, sz)
-            canvas.addItem(PageItem(java.util.UUID.randomUUID().toString(), ItemType.NOTE, c[0], c[1], sz, sz, color = color).also { it.style = tpl })
-            canvas.deselectItem()          // ready to write on, like a fresh page
+            val note = PageItem(java.util.UUID.randomUUID().toString(), ItemType.NOTE, c[0], c[1], sz, sz, color = color).also { it.style = tpl }
+            canvas.addItem(note)           // selected with handles; the pen still writes on it (write-unless-rest)
+            placed = note; build()
         }
         build = {
             colors.removeAllViews()
             for (c in NOTE_COLORS) colors.addView(SwatchView(this, c, c == color, chevron = false, radiusDp = 13f).apply {
-                setOnClickListener { color = c; if (target != null) canvas.changeSelectedItem { it.color = c }; build() }
+                setOnClickListener {
+                    color = c
+                    if (target != null || placedLive() != null) { canvas.changeSelectedItem { it.color = c }; prefs.putInt("note.color", c) }
+                    build()
+                }
             }, LinearLayout.LayoutParams(dp(44), dp(44)))
             grid.removeAllViews()
-            val cur = target?.style ?: -1
+            val cur = target?.style ?: placedLive()?.style ?: -1
             for (t in 0..12) grid.addView(object : View(this) {
                 val fill = Paint(Paint.ANTI_ALIAS_FLAG); val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0x33000000; strokeWidth = 1f * d }
                 val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; this.color = ACCENT; strokeWidth = 2.5f * d }
                 override fun onDraw(cv: Canvas) {
                     val r = android.graphics.RectF(3 * d, 3 * d, width - 3 * d, height - 3 * d)
                     fill.color = color; cv.drawRoundRect(r, 4 * d, 4 * d, fill)
-                    cv.save(); cv.clipRect(r); NoteTemplate.draw(cv, r, if (t == 0) 0 else t, line); cv.restore()
+                    cv.save(); cv.clipRect(r); NoteTemplate.draw(cv, r, if (t == 0) 0 else t, line, r.width()); cv.restore()
                     if (t == cur) cv.drawRoundRect(r, 4 * d, 4 * d, ring)
                 }
             }.apply {

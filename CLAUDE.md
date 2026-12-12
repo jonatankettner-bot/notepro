@@ -227,5 +227,11 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   insert / duplicate / delete and undo shift it (`Act.Edit` bgBefore/bgAfter); `importPdf` puts the pages after the
   last used page (one undo step). Entry points: editor insert menu "PDF / מצגת הרצאה…", library + ▾ "ייבוא PDF…"
   (new note named after the file; MainActivity gets the uri with `EXTRA_IMPORT_PDF`). Ink and eraser never touch it.
+- Fixes from the owner's notes of 2026-12-12 (docs/lessons-he.md §14–15): the pen stops a running fling (`onInput`);
+  a page picture is rebuilt only after `CACHE_CALM_MS` (2.5 s) without changes and with the pen up, so writing draws
+  pages directly (was 15 % janky frames); a line / open broken line snapped by resting at a corner turns back into ink
+  when the pen goes on > 48 dp at > 35° (`leftCorner` / `unsnap` / `freeAfterSnap`), and is recognised again at the
+  next rest; sticky-note paper spacing is fixed (`NoteTemplate.BASE_W`); a note placed from the panel stays selected
+  and the panel restyles it until the page is touched; sticker multi-select chips sit in their own scrolling row.
 - Owner's lessons from real note-taking (Hebrew: priorities, shape-recognition bugs, chemistry tools wish list,
   performance target 0% janky frames): docs/lessons-he.md. Read it before planning the next feature.

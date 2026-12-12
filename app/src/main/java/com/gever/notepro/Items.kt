@@ -31,10 +31,16 @@ object NoteTemplate {
     fun kind(t: Int) = when (t) { in 1..4 -> 1; in 5..8 -> 2; in 9..12 -> 3; else -> 0 }
     fun count(t: Int) = COUNTS[((t - 1) % 4).coerceIn(0, 3)]
 
-    /** Draws template [t] in [r] (spacing follows the note's size, so it scales with the note). */
-    fun draw(c: Canvas, r: RectF, t: Int, p: Paint) {
+    /** A new note's width in page units: the line / grid spacing is counted on this width. */
+    const val BASE_W = 300f
+
+    /**
+     * Draws template [t] in [r]. On the page the spacing is fixed ([base] = BASE_W, owner 2026-12-12, like Notability):
+     * resizing a note shows more or fewer lines / cells and never stretches them. Previews pass their own width.
+     */
+    fun draw(c: Canvas, r: RectF, t: Int, p: Paint, base: Float = BASE_W) {
         val k = kind(t); if (k == 0) return
-        val step = r.width() / count(t)
+        val step = base / count(t)
         when (k) {
             1 -> { var y = r.top + step; while (y < r.bottom - 1f) { c.drawLine(r.left, y, r.right, y, p); y += step } }
             2 -> {
@@ -288,7 +294,7 @@ class ItemPainter(private val loadImage: (String) -> Bitmap?) {
                 c.drawRoundRect(r.left + 2f, r.top + 4f, r.right + 2f, r.bottom + 5f, rad, rad, shadow)
                 notePaint.color = it.color
                 c.drawRoundRect(r, rad, rad, notePaint)
-                NoteTemplate.draw(c, r, it.style, tplPaint.apply { strokeWidth = (it.w / 260f).coerceIn(0.8f, 3f) })
+                NoteTemplate.draw(c, r, it.style, tplPaint.apply { strokeWidth = NoteTemplate.BASE_W / 260f })
                 if (it.text.isNotEmpty()) {
                     val pad = 14f
                     val width = (it.w - 2 * pad).toInt().coerceAtLeast(10)
