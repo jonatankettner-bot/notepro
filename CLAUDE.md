@@ -251,5 +251,7 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   pressure amount 0..10 for the "משתנה" pen and the fountain pen (prefs `pen.press`, -1 = stock;
   `Families.penCode(…, press)` / `fountainCode`, bits 8..11 = amount+1, `withPressure` swaps the size-by-pressure
   behaviour; slider + `PressurePreview` in the pen style popover).
+- Toolbar writing tools use our own drawn icons (`ToolIcon` / `ToolIconDrawable` in SideMenu.kt: ballpoint, fountain pen,
+  pencil, chisel highlighter, block eraser, leaning 45°), set in `refresh()`; undo / redo stay auto-mirrored (RTL rule).
 - Owner's lessons from real note-taking (Hebrew: priorities, shape-recognition bugs, chemistry tools wish list,
   performance target 0% janky frames): docs/lessons-he.md. Read it before planning the next feature.

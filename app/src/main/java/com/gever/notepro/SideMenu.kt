@@ -315,3 +315,63 @@ class SideMenu(private val act: Activity, private val root: FrameLayout, private
         sub.translationY = (moreY - sh / 2f).coerceIn(top, (rh - sh - edge).toFloat().coerceAtLeast(top))
     }
 }
+
+/**
+ * The writing tools' own icons (UI round 2, 2026-12-12): each tool drawn as the real object, leaning 45° with its tip
+ * down-left like a pen in the hand. Own line drawings on a 24 x 24 grid; [tint] = slate, or the accent when chosen.
+ */
+enum class ToolIcon { PEN, FOUNTAIN, PENCIL, HIGHLIGHTER, ERASER }
+
+class ToolIconDrawable(private val kind: ToolIcon, private val tint: Int, private val sizePx: Int = 24) : Drawable() {
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 1.6f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = tint
+    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint }
+    private val p = Path()
+
+    override fun draw(c: Canvas) {
+        val b = bounds
+        c.save(); c.translate(b.left.toFloat(), b.top.toFloat()); c.scale(b.width() / 24f, b.height() / 24f)
+        c.rotate(45f, 12f, 12f)            // upright drawing below, turned so the tip points down-left
+        when (kind) {
+            ToolIcon.PEN -> {               // ballpoint: slim barrel, cone, ball; clip on the cap
+                c.drawRoundRect(9.6f, 1.5f, 14.4f, 15.5f, 1.6f, 1.6f, line)
+                c.drawLine(9.6f, 5f, 14.4f, 5f, line)
+                c.drawLine(14.4f, 2.5f, 15.6f, 3.2f, line); c.drawLine(15.6f, 3.2f, 15.6f, 8f, line)
+                p.reset(); p.moveTo(9.6f, 15.5f); p.lineTo(12f, 21f); p.lineTo(14.4f, 15.5f); c.drawPath(p, line)
+                c.drawCircle(12f, 21.6f, 0.9f, fill)
+            }
+            ToolIcon.FOUNTAIN -> {          // barrel, then a pointed nib with its slit and breather hole
+                c.drawRoundRect(9.4f, 1.5f, 14.6f, 11f, 1.8f, 1.8f, line)
+                c.drawLine(9.4f, 9f, 14.6f, 9f, line)
+                p.reset(); p.moveTo(9.4f, 11f); p.cubicTo(9f, 15f, 11f, 18.5f, 12f, 22.5f); p.cubicTo(13f, 18.5f, 15f, 15f, 14.6f, 11f)
+                c.drawPath(p, line)
+                c.drawCircle(12f, 14.6f, 0.9f, fill); c.drawLine(12f, 15.6f, 12f, 21f, line)
+            }
+            ToolIcon.PENCIL -> {            // flat-sided body, sharpened wood, filled lead
+                c.drawRect(9.4f, 1.5f, 14.6f, 15f, line)
+                c.drawLine(12f, 1.5f, 12f, 15f, line)
+                c.drawLine(9.4f, 4f, 14.6f, 4f, line)
+                p.reset(); p.moveTo(9.4f, 15f); p.lineTo(12f, 22f); p.lineTo(14.6f, 15f); c.drawPath(p, line)
+                p.reset(); p.moveTo(11.1f, 19.6f); p.lineTo(12f, 22f); p.lineTo(12.9f, 19.6f); p.close(); c.drawPath(p, fill)
+            }
+            ToolIcon.HIGHLIGHTER -> {       // wide body, collar, a chisel tip cut at a slant
+                c.drawRoundRect(8.2f, 1.5f, 15.8f, 12.5f, 2f, 2f, line)
+                p.reset(); p.moveTo(8.2f, 12.5f); p.lineTo(9.4f, 15.5f); p.lineTo(14.6f, 15.5f); p.lineTo(15.8f, 12.5f); c.drawPath(p, line)
+                p.reset(); p.moveTo(9.8f, 15.5f); p.lineTo(9.8f, 19.5f); p.lineTo(14.2f, 22f); p.lineTo(14.2f, 15.5f); p.close(); c.drawPath(p, fill)
+            }
+            ToolIcon.ERASER -> {            // a block eraser with its paper sleeve
+                c.drawRoundRect(8f, 2f, 16f, 21.5f, 2.2f, 2.2f, line)
+                c.drawRect(8f, 2f, 16f, 13f, line)
+                c.drawLine(8f, 6f, 16f, 6f, line)
+            }
+        }
+        c.restore()
+    }
+
+    override fun getIntrinsicWidth() = sizePx
+    override fun getIntrinsicHeight() = sizePx
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(colorFilter: ColorFilter?) {}
+    @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
+}

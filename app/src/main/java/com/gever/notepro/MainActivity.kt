@@ -394,6 +394,11 @@ class MainActivity : Activity() {
     // ================= floating toolbar (two rows) =================
     // Row 1: the tools. Row 2: the selected tool's options (colours | widths | pen style).
     // The chevron at the end of row 1 hides / shows row 2.
+    private fun toolIcon(t: Tool?): ToolIcon? = when (t) {
+        Tool.PEN -> ToolIcon.PEN; Tool.FOUNTAIN -> ToolIcon.FOUNTAIN; Tool.PENCIL -> ToolIcon.PENCIL
+        Tool.HIGHLIGHTER -> ToolIcon.HIGHLIGHTER; Tool.ERASER -> ToolIcon.ERASER; else -> null
+    }
+
     private enum class Btn(val res: Int, val label: String, val tool: Tool?) {
         PEN(R.drawable.ic_edit, "עט", Tool.PEN),
         FOUNTAIN(R.drawable.ic_pen_fountain, "עט נובע", Tool.FOUNTAIN),
@@ -544,7 +549,9 @@ class MainActivity : Activity() {
         for ((t, b) in toolBtns) {
             val on = t == canvas.tool
             b.background = pressable(this, 10f, if (on) ACCENT_SOFT else Color.TRANSPARENT)
-            b.imageTintList = ColorStateList.valueOf(if (on) ACCENT else ICON)
+            val ti = toolIcon(t)
+            if (ti != null) { b.imageTintList = null; b.setImageDrawable(ToolIconDrawable(ti, if (on) ACCENT else ICON, dp(26))) }
+            else b.imageTintList = ColorStateList.valueOf(if (on) ACCENT else ICON)
             b.mark = inkFor(t)?.color ?: 0
             b.invalidate()
         }
@@ -858,7 +865,8 @@ class MainActivity : Activity() {
         // colour
         col.addView(title("צבע"))
         val colors = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        fun pick(c: Int) { canvas.recolorSelectionLive(c, null); prefs.addRecentColor(c) }
+        var dotRef: WidthDot? = null
+        fun pick(c: Int) { canvas.recolorSelectionLive(c, null); prefs.addRecentColor(c); dotRef?.let { it.dotColor = c; it.invalidate() } }
         fun buildColors() {
             colors.removeAllViews()
             val cur = canvas.selectionColors().firstOrNull() ?: INK
@@ -890,6 +898,7 @@ class MainActivity : Activity() {
         col.addView(wTitle)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val dot = WidthDot(this, dotRadius(penInk, step0), true, canvas.selectionColors().firstOrNull() ?: INK)
+        dotRef = dot
         row.addView(StepSlider(this, PEN_WIDTHS.size, step0) { v ->
             wTitle.text = "עובי: $v"; dot.dotRadiusDp = dotRadius(penInk, v); dot.invalidate()
             canvas.setSelectionWidthStep(v, "selwidth")
