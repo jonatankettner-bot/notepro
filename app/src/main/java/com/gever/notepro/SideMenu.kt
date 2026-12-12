@@ -20,7 +20,10 @@ import android.widget.TextView
 
 /** Icons of the selection menu, drawn in code (our own simple line drawings on a 24 x 24 grid). */
 enum class Glyph { STYLE, COPY, CUT, PASTE, DUPLICATE, LOCK, UNLOCK, DESELECT, DELETE, GROUP, UNGROUP, STICKER,
-    MIRROR_H, MIRROR_V, FRONT, BACK, FORWARD, BACKWARD, TEXT, EDIT }
+    MIRROR_H, MIRROR_V, FRONT, BACK, FORWARD, BACKWARD, TEXT, EDIT,
+    // menus (UI round 1, 2026-12-12)
+    IMAGE, CAMERA, PDF, FORMULA, NOTE, TEXTBOX, PAPER, SHAPES, ERASER, FINGER, TOOLBAR, PULSE, SETTINGS,
+    FOLDER, FOLDER_NEW, STAR, MOVE, NEW_NOTE, PAGE_ADD, BOOKMARK, CLEAR, TEMPLATE, HAND, IMPORT }
 
 class GlyphDrawable(private val g: Glyph, private val tint: Int) : Drawable() {
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -102,6 +105,96 @@ class GlyphDrawable(private val g: Glyph, private val tint: Int) : Drawable() {
             Glyph.EDIT -> {
                 p.reset(); p.moveTo(4f, 20f); p.lineTo(5f, 15.5f); p.lineTo(15.5f, 5f); p.lineTo(19f, 8.5f); p.lineTo(8.5f, 19f); p.close()
                 c.drawPath(p, line); c.drawLine(13f, 7.5f, 16.5f, 11f, line)
+            }
+            Glyph.IMAGE -> {
+                rr(c, 3f, 5f, 21f, 19f, line); c.drawCircle(8.5f, 9.5f, 1.6f, line)
+                p.reset(); p.moveTo(3.5f, 17f); p.lineTo(9f, 12.5f); p.lineTo(13f, 15.5f); p.lineTo(16f, 13f); p.lineTo(20.5f, 16.5f); c.drawPath(p, line)
+            }
+            Glyph.CAMERA -> {
+                p.reset(); p.moveTo(3f, 8.5f); p.quadTo(3f, 7f, 4.5f, 7f); p.lineTo(7.5f, 7f); p.lineTo(9f, 4.5f); p.lineTo(15f, 4.5f); p.lineTo(16.5f, 7f)
+                p.lineTo(19.5f, 7f); p.quadTo(21f, 7f, 21f, 8.5f); p.lineTo(21f, 18f); p.quadTo(21f, 19.5f, 19.5f, 19.5f); p.lineTo(4.5f, 19.5f)
+                p.quadTo(3f, 19.5f, 3f, 18f); p.close(); c.drawPath(p, line); c.drawCircle(12f, 13f, 3.6f, line)
+            }
+            Glyph.PDF, Glyph.IMPORT -> {
+                p.reset(); p.moveTo(14f, 3f); p.lineTo(6.5f, 3f); p.quadTo(5f, 3f, 5f, 4.5f); p.lineTo(5f, 19.5f); p.quadTo(5f, 21f, 6.5f, 21f)
+                p.lineTo(17.5f, 21f); p.quadTo(19f, 21f, 19f, 19.5f); p.lineTo(19f, 8f); p.close(); c.drawPath(p, line)
+                p.reset(); p.moveTo(14f, 3f); p.lineTo(14f, 8f); p.lineTo(19f, 8f); c.drawPath(p, line)
+                if (g == Glyph.PDF) { c.drawLine(8.5f, 12.5f, 15.5f, 12.5f, line); c.drawLine(8.5f, 16f, 13f, 16f, line) }
+                else { c.drawLine(12f, 10.5f, 12f, 17.5f, line); c.drawLine(9f, 14.5f, 12f, 17.5f, line); c.drawLine(15f, 14.5f, 12f, 17.5f, line) }
+            }
+            Glyph.FORMULA -> {
+                p.reset(); p.moveTo(3f, 13f); p.lineTo(5.5f, 12f); p.lineTo(8f, 19f); p.lineTo(11.5f, 5f); p.lineTo(21f, 5f); c.drawPath(p, line)
+                c.drawLine(13.5f, 10f, 19f, 17f, line); c.drawLine(19f, 10f, 13.5f, 17f, line)
+            }
+            Glyph.NOTE -> {
+                p.reset(); p.moveTo(4f, 4f); p.lineTo(20f, 4f); p.lineTo(20f, 15f); p.lineTo(15f, 20f); p.lineTo(4f, 20f); p.close(); c.drawPath(p, line)
+                p.reset(); p.moveTo(20f, 15f); p.lineTo(15f, 15f); p.lineTo(15f, 20f); c.drawPath(p, line)
+                c.drawLine(7.5f, 9f, 16.5f, 9f, line); c.drawLine(7.5f, 12.5f, 12.5f, 12.5f, line)
+            }
+            Glyph.TEXTBOX -> {
+                rr(c, 3f, 4f, 21f, 20f, dash)
+                c.drawLine(7.5f, 8f, 16.5f, 8f, line); c.drawLine(12f, 8f, 12f, 16.5f, line)
+            }
+            Glyph.PAPER, Glyph.TEMPLATE -> {
+                rr(c, 5f, 3f, 19f, 21f, line)
+                if (g == Glyph.PAPER) for (y in intArrayOf(8, 12, 16)) c.drawLine(8f, y.toFloat(), 16f, y.toFloat(), line)
+                else { rr(c, 8f, 6.5f, 16f, 11.5f, line); c.drawLine(8f, 15f, 16f, 15f, line); c.drawLine(8f, 18f, 13f, 18f, line) }
+            }
+            Glyph.SHAPES -> {
+                c.drawCircle(8f, 8f, 4.5f, line); rr(c, 12.5f, 12.5f, 20.5f, 20.5f, line)
+                p.reset(); p.moveTo(4f, 20.5f); p.lineTo(7.5f, 14f); p.lineTo(11f, 20.5f); p.close(); c.drawPath(p, line)
+            }
+            Glyph.ERASER -> {
+                p.reset(); p.moveTo(9f, 20f); p.lineTo(4.5f, 15.5f); p.quadTo(3.5f, 14.5f, 4.5f, 13.5f); p.lineTo(13.5f, 4.5f); p.quadTo(14.5f, 3.5f, 15.5f, 4.5f)
+                p.lineTo(20f, 9f); p.quadTo(21f, 10f, 20f, 11f); p.lineTo(11f, 20f); p.close(); c.drawPath(p, line)
+                c.drawLine(8.5f, 9.5f, 15f, 16f, line); c.drawLine(9f, 20f, 20f, 20f, line)
+            }
+            Glyph.FINGER, Glyph.HAND -> {
+                p.reset(); p.moveTo(9f, 21f); p.lineTo(5.5f, 15.5f); p.quadTo(4.5f, 13.5f, 6.5f, 13.5f); p.lineTo(9f, 15.5f); p.lineTo(9f, 5f)
+                p.quadTo(9f, 3f, 11f, 3f); p.quadTo(13f, 3f, 13f, 5f); p.lineTo(13f, 11f); p.lineTo(17.5f, 11.8f); p.quadTo(19.5f, 12.3f, 19.2f, 14.5f)
+                p.lineTo(18.5f, 21f); c.drawPath(p, line)
+            }
+            Glyph.TOOLBAR -> {
+                rr(c, 3f, 4f, 21f, 9f, line); rr(c, 3f, 11f, 21f, 20f, dash)
+                c.drawCircle(7f, 6.5f, 0.9f, fill); c.drawCircle(11f, 6.5f, 0.9f, fill); c.drawCircle(15f, 6.5f, 0.9f, fill)
+            }
+            Glyph.PULSE -> {
+                p.reset(); p.moveTo(3f, 12f); p.lineTo(7f, 12f); p.lineTo(9.5f, 6f); p.lineTo(13.5f, 18f); p.lineTo(16f, 12f); p.lineTo(21f, 12f); c.drawPath(p, line)
+            }
+            Glyph.SETTINGS -> {
+                c.drawCircle(12f, 12f, 3f, line)
+                for (k in 0 until 8) {
+                    val a = Math.toRadians(k * 45.0); val cs = Math.cos(a).toFloat(); val sn = Math.sin(a).toFloat()
+                    c.drawLine(12f + cs * 6f, 12f + sn * 6f, 12f + cs * 8.8f, 12f + sn * 8.8f, line)
+                }
+                c.drawCircle(12f, 12f, 6f, line)
+            }
+            Glyph.FOLDER, Glyph.FOLDER_NEW, Glyph.MOVE -> {
+                p.reset(); p.moveTo(3f, 7f); p.quadTo(3f, 5f, 5f, 5f); p.lineTo(9.5f, 5f); p.lineTo(11.5f, 7.5f); p.lineTo(19f, 7.5f)
+                p.quadTo(21f, 7.5f, 21f, 9.5f); p.lineTo(21f, 17.5f); p.quadTo(21f, 19.5f, 19f, 19.5f); p.lineTo(5f, 19.5f); p.quadTo(3f, 19.5f, 3f, 17.5f); p.close()
+                c.drawPath(p, line)
+                if (g == Glyph.FOLDER_NEW) { c.drawLine(12f, 10.5f, 12f, 16.5f, line); c.drawLine(9f, 13.5f, 15f, 13.5f, line) }
+                if (g == Glyph.MOVE) { c.drawLine(8.5f, 13.5f, 15.5f, 13.5f, line); c.drawLine(12.5f, 10.5f, 15.5f, 13.5f, line); c.drawLine(12.5f, 16.5f, 15.5f, 13.5f, line) }
+            }
+            Glyph.STAR -> {
+                p.reset()
+                for (k in 0 until 10) {
+                    val r = if (k % 2 == 0) 9f else 4f; val a = Math.toRadians(-90.0 + k * 36.0)
+                    val x = 12f + r * Math.cos(a).toFloat(); val y = 12.8f + r * Math.sin(a).toFloat()
+                    if (k == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                }
+                p.close(); c.drawPath(p, line)
+            }
+            Glyph.NEW_NOTE, Glyph.PAGE_ADD -> {
+                p.reset(); p.moveTo(13f, 3f); p.lineTo(6.5f, 3f); p.quadTo(5f, 3f, 5f, 4.5f); p.lineTo(5f, 19.5f); p.quadTo(5f, 21f, 6.5f, 21f)
+                p.lineTo(17.5f, 21f); p.quadTo(19f, 21f, 19f, 19.5f); p.lineTo(19f, 9f); p.close(); c.drawPath(p, line)
+                c.drawLine(12f, 11f, 12f, 17f, line); c.drawLine(9f, 14f, 15f, 14f, line)
+            }
+            Glyph.BOOKMARK -> {
+                p.reset(); p.moveTo(6f, 3.5f); p.lineTo(18f, 3.5f); p.lineTo(18f, 20.5f); p.lineTo(12f, 16f); p.lineTo(6f, 20.5f); p.close(); c.drawPath(p, line)
+            }
+            Glyph.CLEAR -> {
+                rr(c, 5f, 3f, 19f, 21f, line); c.drawLine(9f, 9f, 15f, 15f, line); c.drawLine(15f, 9f, 9f, 15f, line)
             }
         }
         c.restore()

@@ -25,6 +25,9 @@ class MenuItem(
     val danger: Boolean = false,
     val enabled: Boolean = true,
     val separatorBefore: Boolean = false,
+    val glyph: Glyph? = null,
+    /** A small second line under the label. */
+    val sub: String? = null,
     val action: () -> Unit = {},
 )
 
@@ -38,25 +41,34 @@ fun showMenu(anchor: View, items: List<MenuItem>, minWidthDp: Int = 220) {
     fun dp(v: Int) = (v * d).toInt()
     val box = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL
-        background = GradientDrawable().apply { setColor(CARD); cornerRadius = 16 * d; setStroke(1, LINE) }
+        background = GradientDrawable().apply { setColor(CARD); cornerRadius = R_MENU * d; setStroke(1, LINE) }
         setPadding(dp(6), dp(6), dp(6), dp(6)); minimumWidth = dp(minWidthDp)
     }
     val pw = PopupWindow(box, -2, -2, true).apply {
-        setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT)); elevation = 10 * d
+        setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT)); elevation = ELEV_FLOAT * d
     }
     for (it in items) {
         if (it.separatorBefore) box.addView(View(ctx).apply { setBackgroundColor(LINE) },
             LinearLayout.LayoutParams(-1, 1).apply { setMargins(dp(10), dp(4), dp(10), dp(4)) })
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), 0, dp(12), 0); minimumHeight = dp(46)
-            background = pressable(ctx, 10f)
+            setPadding(dp(12), 0, dp(12), 0); minimumHeight = dp(44)
+            background = pressable(ctx, 7f)
             isEnabled = it.enabled; alpha = if (it.enabled) 1f else 0.4f
         }
-        row.addView(TextView(ctx).apply {
+        if (it.glyph != null) row.addView(ImageView(ctx).apply {
+            setImageDrawable(GlyphDrawable(it.glyph, if (it.danger) DANGER else ICON))
+        }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(12) })
+        val labels = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(7), 0, dp(7)) }
+        labels.addView(TextView(ctx).apply {
             text = it.label; textSize = 15f; setTextColor(if (it.danger) DANGER else INK)
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-        }, LinearLayout.LayoutParams(0, -2, 1f))
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START; textDirection = View.TEXT_DIRECTION_RTL
+        })
+        if (it.sub != null) labels.addView(TextView(ctx).apply {
+            text = it.sub; textSize = 12.5f; setTextColor(SUB)
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START; textDirection = View.TEXT_DIRECTION_RTL
+        })
+        row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
         if (it.checked != null) row.addView(TextView(ctx).apply {
             text = if (it.checked) "✓" else ""; textSize = 17f; setTextColor(ACCENT); gravity = Gravity.CENTER
             typeface = Typeface.DEFAULT_BOLD

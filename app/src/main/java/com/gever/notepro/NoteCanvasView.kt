@@ -51,7 +51,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         const val PAGE_H = 1414f          // A4 proportions
         const val GAP = 36f               // grey space between pages
         const val RULE = 34f              // line / grid spacing
-        private const val DESK = 0xFFE6E9EE.toInt()
+        private const val DESK = BG
         /** How long the pen must rest before a stroke snaps to a shape. */
         private const val HOLD_MS = 420L
         /** A pen resting this long on a handle / selected item grabs it; moving sooner just writes. */
@@ -119,7 +119,10 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         class Edit(val removed: List<Pair<Stroke, Int>>, val added: List<Stroke>,
                    val pagesBefore: Int = -1, val pagesAfter: Int = -1,
                    val marksBefore: Set<Int>? = null, val marksAfter: Set<Int>? = null,
-                   val bgBefore: Map<Int, PdfBg>? = null, val bgAfter: Map<Int, PdfBg>? = null) : Act()
+                   val bgBefore: Map<Int, PdfBg>? = null, val bgAfter: Map<Int, PdfBg>? = null,
+                   /** true = [removed] is a removal log (each index as it was at that moment, e.g. an eraser pass);
+                    *  false = original indices, restored in ascending order. */
+                   val log: Boolean = false) : Act()
         /** A change to the page items (pictures, stickers, notes): the whole list before and after. */
         class Items(val before: List<PageItem>, val after: List<PageItem>) : Act()
         /** The drawing order of the strokes changed (layer order): the whole list before and after. */
@@ -306,6 +309,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     }
     /** Draw, rest the pen ~0.4 s: the stroke turns into a straight line or a perfect shape while the pen is still down. */
     var snapLines = true
+    /** Highlighter: resting the pen straightens the stroke (owner, 2026-12-12). */
+    var hlStraighten = true
 
     private fun onInput(e: MotionEvent): Boolean {
         val action = e.actionMasked
@@ -384,7 +389,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 gesturing = false
                 if (action == MotionEvent.ACTION_UP && !tapMoved && e.eventTime - tapStart < 350) {
-                    if (tapMaxPointers == 1) { if (!selectShapeAt(tapX, tapY)) selectItemAt(tapX, tapY) }          // tap a shape = show its handles
+                    if (tapMaxPointers == 1) oneFingerTap(e.eventTime)
                     else if (tapGestures && tapMaxPointers == 2) undo() else if (tapGestures && tapMaxPointers == 3) redo()
                 }
             }
@@ -394,6 +399,31 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
 
     /** Two-finger tap = undo, three-finger tap = redo. */
     var tapGestures = true
+    /** One-finger double tap (owner, 2026-12-12): called with the tap point; null = off. */
+    var onFingerDoubleTap: (() -> Unit)? = null
+    /** A tap with the lasso on an empty spot, nothing selected before it: offers "paste" there. */
+    var onEmptyLassoTap: ((Float, Float) -> Unit)? = null
+    private var lastTapAt = 0L; private var lastTapX = 0f; private var lastTapY = 0f
+    private var pendingEmptyTap: Runnable? = null
+
+    private fun oneFingerTap(time: Long) {
+        val dbl = onFingerDoubleTap != null && time - lastTapAt < 320 && kotlin.math.hypot(tapX - lastTapX, tapY - lastTapY) < 48 * d
+        if (dbl) {
+            lastTapAt = 0L
+            pendingEmptyTap?.let { removeCallbacks(it) }; pendingEmptyTap = null
+            onFingerDoubleTap?.invoke(); return
+        }
+        lastTapAt = time; lastTapX = tapX; lastTapY = tapY
+        val hadSel = !selEmpty()
+        if (selectShapeAt(tapX, tapY)) return                    // tap a shape = show its handles
+        if (selectItemAt(tapX, tapY)) return
+        if (tool == Tool.LASSO && !hadSel) {
+            val x = tapX; val y = tapY
+            val r = Runnable { pendingEmptyTap = null; onEmptyLassoTap?.invoke(x, y) }
+            pendingEmptyTap = r
+            postDelayed(r, if (onFingerDoubleTap != null) 330L else 0L)   // wait: it may be the first half of a double tap
+        } else if (tool == Tool.LASSO && hadSel) clearSelection()
+    }
     private var tapStart = 0L; private var tapMaxPointers = 0; private var tapMoved = false
     private var tapX = 0f; private var tapY = 0f
 
@@ -535,7 +565,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             return
         }
         if (erasing) {
-            if (erasedNow.isNotEmpty() || addedNow.isNotEmpty()) push(Act.Edit(erasedNow.toList(), addedNow.toList()))
+            if (erasedNow.isNotEmpty() || addedNow.isNotEmpty()) push(Act.Edit(erasedNow.toList(), addedNow.toList(), log = true))
             erasedNow.clear(); addedNow.clear(); erasing = false
             hideEraser()
             onEraseEnded?.invoke(eraseFromTool)
@@ -854,11 +884,29 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         for ((p, bg) in bgBefore) when { p == dropPage -> Unit; p >= shiftFrom -> newBg[p + shift] = bg; else -> newBg[p] = bg }
         if (copyPage >= 0) bgBefore[copyPage]?.let { newBg[copyPage + 1] = it }
         pdfBg.clear(); pdfBg.putAll(newBg)
+        // Page items (pictures, stickers, notes, text, formulas) follow their page like the ink does.
+        val itemsBefore = snapshotItems()
+        val newItems = ArrayList<PageItem>(); val copies = ArrayList<PageItem>()
+        for (it in items) {
+            val pg = itemPage(it)
+            if (pg == copyPage) copies += it.copy(java.util.UUID.randomUUID().toString()).apply { cy += step; locked = false }
+            when {
+                pg == dropPage -> Unit
+                pg >= shiftFrom && shift != 0 -> newItems += it.apply { cy += shift * step }
+                else -> newItems += it
+            }
+        }
+        newItems += copies
+        val itemsChanged = newItems.size != items.size || itemsBefore.indices.any { itemsBefore[it].cy != newItems.getOrNull(it)?.cy }
+        items.clear(); items.addAll(newItems)
         val before = pages
         pages = maxOf(1, newPages)
-        push(Act.Edit(removed, added, before, pages, marksBefore, bookmarks.toSet(), bgBefore, pdfBg.toMap()))
+        val edit = Act.Edit(removed, added, before, pages, marksBefore, bookmarks.toSet(), bgBefore, pdfBg.toMap())
+        push(if (itemsChanged) Act.Group(listOf(edit, Act.Items(itemsBefore, snapshotItems()))) else edit)
         clampAndApply(); layer.invalidate()
     }
+
+    private fun itemPage(it: PageItem) = floor((it.cy - GAP / 2) / (PAGE_H + GAP)).toInt()
 
     fun insertPageAfter(i: Int) = pageEdit(pages + 1, i + 1, 1)
     fun duplicatePage(i: Int) = pageEdit(pages + 1, i + 1, 1, copyPage = i)
@@ -921,7 +969,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             is Act.Add -> strokes.remove(a.s)
             is Act.Edit -> {
                 for (s in a.added) strokes.remove(s)
-                for (p in a.removed.asReversed()) strokes.add(p.second.coerceAtMost(strokes.size), p.first)
+                val order = if (a.log) a.removed.asReversed() else a.removed.sortedBy { it.second }
+                for (p in order) strokes.add(p.second.coerceAtMost(strokes.size), p.first)
                 if (a.pagesBefore > 0) pages = a.pagesBefore
                 a.marksBefore?.let { bookmarks.clear(); bookmarks.addAll(it) }
                 a.bgBefore?.let { pdfBg.clear(); pdfBg.putAll(it) }
@@ -1007,7 +1056,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     private fun armHold(sx: Float, sy: Float) {
         holdX = sx; holdY = sy
         removeCallbacks(holdCheck)
-        if (snapLines && isInkTool()) postDelayed(holdCheck, HOLD_MS)
+        if ((snapLines && isInkTool()) || (tool == Tool.HIGHLIGHTER && hlStraighten)) postDelayed(holdCheck, HOLD_MS)
     }
 
     /** The pen has rested: if the stroke so far looks like a shape, replace it by the perfect one. */
@@ -1015,7 +1064,13 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         val id = currentId
         if (id == null && !freeAfterSnap) return
         if (penPointer == -1 || live != null || erasing || livePts.size < 12) return
-        val sh = ShapeRecognizer.recognize(livePts.toFloatArray(), u) ?: return
+        // Highlighter (owner, 2026-12-12, as in Notability): resting straightens the band from its start to the pen.
+        val hlLine = tool == Tool.HIGHLIGHTER && hlStraighten
+        val sh = if (hlLine) {
+            val x0 = livePts[0]; val y0 = livePts[1]; val x1 = livePts[livePts.size - 2]; val y1 = livePts[livePts.size - 1]
+            if (kotlin.math.hypot(x1 - x0, y1 - y0) < 16 * u) return
+            LineShape(x0, y0, x1, y1)
+        } else if (!snapLines) return else ShapeRecognizer.recognize(livePts.toFloatArray(), u) ?: return
         if (id != null) ink.cancelStroke(id)
         currentId = null; freeAfterSnap = false
         live = sh
@@ -1028,8 +1083,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
             sh is PolyShape && !sh.closed && sh.pts.size >= 6 -> sh.pts.let { q -> floatArrayOf(q[q.size - 4], q[q.size - 3], q[q.size - 2], q[q.size - 1]) }
             else -> null
         }
-        snapLine = lastSide != null
-        if (lastSide != null) {
+        snapLine = lastSide != null && !hlLine
+        if (snapLine && lastSide != null) {
             snapPX = livePts[livePts.size - 2]; snapPY = livePts[livePts.size - 1]
             val len = kotlin.math.hypot(lastSide[2] - lastSide[0], lastSide[3] - lastSide[1]).coerceAtLeast(1e-3f)
             snapDX = (lastSide[2] - lastSide[0]) / len; snapDY = (lastSide[3] - lastSide[1]) / len
@@ -1065,7 +1120,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         if (st != null) {
             strokes.add(st); shapes[st] = sh.copy()
             growPagesFor(listOf(st)); push(Act.Add(st))
-            editStroke = st; editShape = sh
+            if (tool != Tool.HIGHLIGHTER) { editStroke = st; editShape = sh }   // a straightened highlight gets no handles
         }
         layer.invalidate()
     }
@@ -1873,8 +1928,23 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                 drag = Drag.MOVE; notifySelection(true); return
             }
         }
+        lassoHadSel = !selEmpty()
         clearSelection()
         drag = Drag.DRAW; lassoPts.clear(); lassoPts.add(w[0]); lassoPts.add(w[1])
+        lassoDownX = x; lassoDownY = y; lassoDownAt = android.os.SystemClock.uptimeMillis()
+    }
+    private var lassoHadSel = false; private var lassoDownX = 0f; private var lassoDownY = 0f; private var lassoDownAt = 0L
+
+    /** The lasso path stayed within a few dp and was short: a tap, not a loop. */
+    private fun lassoWasTap(): Boolean {
+        if (android.os.SystemClock.uptimeMillis() - lassoDownAt > 400) return false
+        var i = 0
+        while (i + 1 < lassoPts.size) {
+            val sx = lassoPts[i] * s + tx; val sy = lassoPts[i + 1] * s + ty
+            if (kotlin.math.hypot(sx - lassoDownX, sy - lassoDownY) > 12 * d) return false
+            i += 2
+        }
+        return true
     }
 
     private fun lassoMove(x: Float, y: Float) {
@@ -1898,7 +1968,14 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
                     val x0 = lassoPts[0]; val y0 = lassoPts[1]; val x1 = lassoPts[lassoPts.size - 2]; val y1 = lassoPts[lassoPts.size - 1]
                     floatArrayOf(x0, y0, x1, y0, x1, y1, x0, y1)
                 } else lassoPts.toFloatArray()
+                val tap = lassoWasTap()
                 lassoPts.clear()
+                if (tap) {               // a pen tap with the lasso: nothing to pick; on an empty spot it offers "paste"
+                    drag = Drag.NONE; layer.invalidate()
+                    if (!lassoHadSel && !selectShapeAt(lassoDownX, lassoDownY) && !selectItemAt(lassoDownX, lassoDownY))
+                        onEmptyLassoTap?.invoke(lassoDownX, lassoDownY)
+                    return
+                }
                 lassoPick(poly, lassoMode == LassoMode.RECT)
                 expandGroups()
                 updateSelBounds()
@@ -2201,14 +2278,18 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
         return true
     }
 
-    /** Pastes the clipboard centred on the screen point (sx, sy), or the middle of the screen; it stays selected. */
+    /** Pastes the clipboard with its top-left corner at the screen point (sx, sy), or centred on the screen; it stays selected. */
     fun paste(sx: Float = Float.NaN, sy: Float = Float.NaN) {
         val c = clipboard ?: return
         exitEdit(); deselectItem(); clearSelection()
-        val t = if (sx.isNaN()) visibleCenter() else toWorld(sx, sy)
+        val atPoint = !sx.isNaN()
+        val t = if (atPoint) toWorld(sx, sy) else visibleCenter()
         val hw = c.bounds.width() / 2
-        val px = if (hw * 2 >= PAGE_W) PAGE_W / 2 else t[0].coerceIn(hw + 10f, PAGE_W - hw - 10f)   // stays on the page
-        val dx = px - c.bounds.centerX(); val dy = maxOf(t[1], c.bounds.height() / 2 + GAP) - c.bounds.centerY()
+        // At a tapped point the clip's top-left corner goes there (like Notability); otherwise centred on the screen.
+        val wantX = if (atPoint) t[0] + hw else t[0]
+        val wantY = if (atPoint) t[1] + c.bounds.height() / 2 else t[1]
+        val px = if (hw * 2 >= PAGE_W) PAGE_W / 2 else wantX.coerceIn(hw + 10f, PAGE_W - hw - 10f)   // stays on the page
+        val dx = px - c.bounds.centerX(); val dy = maxOf(wantY, c.bounds.height() / 2 + GAP) - c.bounds.centerY()
         val idMap = HashMap<Long, Long>(); val gMap = HashMap<Long, Long>()
         val copies = c.strokes.mapIndexed { k, st ->
             transformed(st, 0f, 0f, 1f, dx, dy).also { n ->

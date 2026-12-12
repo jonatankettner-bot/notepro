@@ -102,12 +102,12 @@ class PagesPanel(private val act: Activity, private val canvas: NoteCanvasView, 
 
     private fun pageMenu(anchor: View, i: Int) {
         val items = mutableListOf(
-            MenuItem("עמוד חדש אחרי") { canvas.insertPageAfter(i); refresh() },
-            MenuItem("שכפול עמוד") { canvas.duplicatePage(i); refresh() },
-            MenuItem(if (i in canvas.bookmarks) "הסרת סימנייה" else "סימון בסימנייה") { canvas.toggleBookmark(i); refresh() },
-            MenuItem("ניקוי עמוד", danger = true, separatorBefore = true) { canvas.clearPage(i); refresh() },
+            MenuItem("עמוד חדש אחרי", glyph = Glyph.PAGE_ADD) { canvas.insertPageAfter(i); refresh() },
+            MenuItem("שכפול עמוד", glyph = Glyph.DUPLICATE) { canvas.duplicatePage(i); refresh() },
+            MenuItem(if (i in canvas.bookmarks) "הסרת סימנייה" else "סימון בסימנייה", glyph = Glyph.BOOKMARK) { canvas.toggleBookmark(i); refresh() },
+            MenuItem("ניקוי עמוד", glyph = Glyph.CLEAR, danger = true, separatorBefore = true) { canvas.clearPage(i); refresh() },
         )
-        if (canvas.pages > 1) items += MenuItem("מחיקת עמוד", danger = true) { canvas.deletePage(i); refresh() }
+        if (canvas.pages > 1) items += MenuItem("מחיקת עמוד", glyph = Glyph.DELETE, danger = true) { canvas.deletePage(i); refresh() }
         showMenu(anchor, items, minWidthDp = 190)
     }
 }

@@ -1,14 +1,27 @@
 package com.gever.notepro
 
 // NotePro's own palette (deliberately not Notability's colours).
+// Design language, UI round 1 (2026-12-12; see docs/handoff-2026-12-12.md): near-white neutral background,
+// slate text and icons instead of black, modest corners, one soft shadow for everything that floats.
 const val ACCENT = 0xFF2B59C3.toInt()       // selection / primary buttons
-const val ACCENT_SOFT = 0xFFE6EDFB.toInt()  // selected-tool background
-const val ICON = 0xFF3A3F4B.toInt()
-const val INK = 0xFF1C1F26.toInt()          // main text
+const val ACCENT_SOFT = 0xFFE8EEFB.toInt()  // selected-tool background
+const val ICON = 0xFF4B5563.toInt()         // slate line icons
+const val ICON_DIM = 0xFF9AA1AD.toInt()     // disabled icons
+const val INK = 0xFF2B3038.toInt()          // main text (charcoal, not black)
 const val SUB = 0xFF6B7280.toInt()          // secondary text
-const val CARD = 0xFFFFFFFF.toInt()         // floating cards (toolbar, rail)
-const val LINE = 0xFFE3E6EB.toInt()         // dividers
+const val CARD = 0xFFFFFFFF.toInt()         // floating cards (toolbar, rail, menus)
+const val LINE = 0xFFE6E8EC.toInt()         // dividers, hairline borders
+const val BG = 0xFFF5F6F8.toInt()           // around the pages, library background
+const val BG_PANEL = 0xFFF9FAFB.toInt()     // side panels, sidebars
 const val DANGER = 0xFFC62828.toInt()       // destructive menu rows
+
+// Corner radii (dp) and the floating elevation (dp).
+const val R_BAR = 14f
+const val R_POP = 12f
+const val R_MENU = 10f
+const val R_CARD = 12f
+const val R_SMALL = 8f
+const val ELEV_FLOAT = 6f
 
 /** 3 rows x 8 colours for the full colour popover (pen). Highlighter uses the same hues, translucent. */
 val PALETTE = intArrayOf(

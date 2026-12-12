@@ -201,9 +201,9 @@ class LibraryActivity : Activity() {
 
     private fun folderMenu(anchor: View, f: Folder) {
         showMenu(anchor, listOf(
-            MenuItem("תיקייה חדשה בתוכה") { folderDialog(null, f.id) },
-            MenuItem("עריכה") { folderDialog(f, f.parentId) },
-            MenuItem("מחיקה", danger = true, separatorBefore = true) {
+            MenuItem("תיקייה חדשה בתוכה", glyph = Glyph.FOLDER_NEW) { folderDialog(null, f.id) },
+            MenuItem("עריכה", glyph = Glyph.EDIT) { folderDialog(f, f.parentId) },
+            MenuItem("מחיקה", glyph = Glyph.DELETE, danger = true, separatorBefore = true) {
                 AlertDialog.Builder(this).setTitle("למחוק את \"${f.name}\"?")
                     .setMessage("ההערות שבתוכה יעברו ל\"ללא תיקייה\". תת-התיקיות יימחקו.")
                     .setPositiveButton("מחיקה") { _, _ -> deleteFolder(f) }.setNegativeButton("ביטול", null).show()
@@ -355,12 +355,12 @@ class LibraryActivity : Activity() {
 
     private fun fabMenu(anchor: View) {
         showMenu(anchor, listOf(
-            MenuItem("הערה חדשה") { newNote() },
-            MenuItem("הערה חדשה מתבנית…") {
+            MenuItem("הערה חדשה", glyph = Glyph.NEW_NOTE) { newNote() },
+            MenuItem("הערה חדשה מתבנית…", glyph = Glyph.TEMPLATE) {
                 PaperDialog(this, NoteCanvasView.Paper.LINED, Color.WHITE) { p, c -> open(store.create(defaultTitle(), currentFolder(), p.name, c)) }.show()
             },
-            MenuItem("תיקייה חדשה") { folderDialog(null, currentFolder()) },
-            MenuItem("ייבוא PDF…", separatorBefore = true) { pickPdf() },
+            MenuItem("תיקייה חדשה", glyph = Glyph.FOLDER_NEW) { folderDialog(null, currentFolder()) },
+            MenuItem("ייבוא מצגת / PDF…", glyph = Glyph.IMPORT, separatorBefore = true) { pickPdf() },
         ))
     }
 
@@ -483,16 +483,16 @@ class LibraryActivity : Activity() {
 
     private fun cardMenu(anchor: View, n: NoteMeta) {
         showMenu(anchor, listOf(
-            MenuItem("שינוי שם") {
+            MenuItem("שינוי שם", glyph = Glyph.EDIT) {
                 val input = EditText(this).apply { setText(n.title); setSelection(text.length); textDirection = View.TEXT_DIRECTION_RTL }
                 AlertDialog.Builder(this).setTitle("שם ההערה").setView(input)
                     .setPositiveButton("שמירה") { _, _ -> input.text.toString().trim().takeIf { t -> t.isNotEmpty() }?.let { t -> n.title = t; store.saveMeta(n); refreshNotes() } }
                     .setNegativeButton("ביטול", null).show()
             },
-            MenuItem(if (n.favorite) "הסרה מהמועדפים" else "הוספה למועדפים") { n.favorite = !n.favorite; store.saveMeta(n); refreshNotes() },
-            MenuItem("שכפול") { store.duplicate(n, n.title + " (עותק)"); refreshNotes() },
-            MenuItem("העברה לתיקייה…") { moveDialog(n) },
-            MenuItem("מחיקה", danger = true, separatorBefore = true) {
+            MenuItem(if (n.favorite) "הסרה מהמועדפים" else "הוספה למועדפים", glyph = Glyph.STAR) { n.favorite = !n.favorite; store.saveMeta(n); refreshNotes() },
+            MenuItem("שכפול", glyph = Glyph.DUPLICATE) { store.duplicate(n, n.title + " (עותק)"); refreshNotes() },
+            MenuItem("העברה לתיקייה…", glyph = Glyph.MOVE) { moveDialog(n) },
+            MenuItem("מחיקה", glyph = Glyph.DELETE, danger = true, separatorBefore = true) {
                 AlertDialog.Builder(this).setTitle("למחוק את \"${n.title}\"?").setMessage("אי אפשר לבטל את המחיקה.")
                     .setPositiveButton("מחיקה") { _, _ -> store.delete(n.id); refreshNotes() }.setNegativeButton("ביטול", null).show()
             },

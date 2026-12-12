@@ -101,7 +101,7 @@ class MainActivity : Activity() {
 
         canvas = NoteCanvasView(this).apply { sideInset = 76 * d }
         loadToolPrefs()
-        val root = FrameLayout(this)
+        val root = FrameLayout(this); rootFrame = root
         root.addView(canvas, FrameLayout.LayoutParams(-1, -1))
         dockBar = FrameLayout(this).apply {
             // No elevation: it would lift the strip above the (flat) pill and title drawn after it.
@@ -211,16 +211,8 @@ class MainActivity : Activity() {
         }
 
         // A finger resting on the page: paste what was copied, there.
-        canvas.onLongPressAt = { x, y ->
-            if (canvas.canPaste) {
-                val a = View(this)
-                root.addView(a, FrameLayout.LayoutParams(1, 1, Gravity.TOP or Gravity.LEFT).apply { leftMargin = x.toInt(); topMargin = y.toInt() })
-                a.post {
-                    showMenu(a, listOf(MenuItem("הדבקה") { canvas.paste(x, y) }), minWidthDp = 140)
-                    a.postDelayed({ root.removeView(a) }, 400)
-                }
-            }
-        }
+        canvas.onLongPressAt = { x, y -> pasteMenuAt(x, y) }
+        canvas.onEmptyLassoTap = { x, y -> pasteMenuAt(x, y) }
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout())
@@ -274,8 +266,8 @@ class MainActivity : Activity() {
     private fun applyPrefs() {
         val p = Prefs(this)
         canvas.usePressure = p.usePressure; canvas.usePrediction = p.usePrediction; canvas.fingerDraws = p.fingerDraws
-        canvas.snapLines = p.snapLines; canvas.tapGestures = p.tapGestures; autoDeselectEraser = p.autoDeselectEraser
-        canvas.pageCacheOn = p.pageCache
+        canvas.snapLines = p.snapLines; canvas.tapGestures = p.tapGestures; applyDoubleTap(); autoDeselectEraser = p.autoDeselectEraser
+        canvas.pageCacheOn = p.pageCache; canvas.hlStraighten = p.hlStraighten
         applyEraser()
         if (p.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -487,7 +479,35 @@ class MainActivity : Activity() {
         selectTool(t)
     }
 
+    private lateinit var rootFrame: FrameLayout
+
+    /** "הדבקה" at a screen point, when something was copied. */
+    private fun pasteMenuAt(x: Float, y: Float) {
+        if (!canvas.canPaste) return
+        val root = rootFrame
+        val a = View(this)
+        root.addView(a, FrameLayout.LayoutParams(1, 1, Gravity.TOP or Gravity.LEFT).apply { leftMargin = x.toInt(); topMargin = y.toInt() })
+        a.post {
+            showMenu(a, listOf(MenuItem("הדבקה", glyph = Glyph.PASTE) { canvas.paste(x, y) }), minWidthDp = 140)
+            a.postDelayed({ root.removeView(a) }, 400)
+        }
+    }
+
+    /** Finger double tap (owner, 2026-12-12): lasso <-> the tool used before it. */
+    private var beforeLasso = Tool.PEN
+    private fun applyDoubleTap() {
+        canvas.onFingerDoubleTap = when (Prefs(this).doubleTap) {
+            "lasso" -> ({
+                if (canvas.tool == Tool.LASSO) selectTool(beforeLasso)
+                else { beforeLasso = canvas.tool; selectTool(Tool.LASSO) }
+            })
+            "undo" -> ({ canvas.undo() })
+            else -> null
+        }
+    }
+
     private fun selectTool(t: Tool) {
+        if (t == Tool.LASSO && canvas.tool != Tool.LASSO) beforeLasso = canvas.tool
         if (t == Tool.ERASER && canvas.tool != Tool.ERASER) prevTool = canvas.tool
         if (t != Tool.LASSO) canvas.clearSelection()
         canvas.tool = t
@@ -635,8 +655,8 @@ class MainActivity : Activity() {
 
     private fun slotMenu(ink: InkSettings, i: Int, anchor: View) {
         showMenu(anchor, listOf(
-            MenuItem("שינוי הצבע…") { ink.slot = i; applyColor(); refresh(); optionsRow.post { slotViews.getOrNull(i)?.let { openColors(ink, it) } } },
-            MenuItem("הסרת הצבע", danger = true, enabled = ink.slots.size > 1) {
+            MenuItem("שינוי הצבע…", glyph = Glyph.STYLE) { ink.slot = i; applyColor(); refresh(); optionsRow.post { slotViews.getOrNull(i)?.let { openColors(ink, it) } } },
+            MenuItem("הסרת הצבע", glyph = Glyph.DELETE, danger = true, enabled = ink.slots.size > 1) {
                 ink.slots.removeAt(i)
                 if (ink.slot >= i && ink.slot > 0) ink.slot--
                 ink.slot = ink.slot.coerceIn(0, ink.slots.lastIndex)
@@ -852,15 +872,15 @@ class MainActivity : Activity() {
 
     private fun insertMenu(anchor: View) {
         showMenu(anchor, listOf(
-            MenuItem("תמונה מהגלריה") { pickImage() },
-            MenuItem("צילום תמונה") { takePhoto() },
-            MenuItem("מדבקה…") { stickerPicker(anchor) },
-            MenuItem("פתק דביק…") { notePanel(anchor, null) },
-            MenuItem("תיבת טקסט") { addTextBox() },
-            MenuItem("נוסחה / כימיה (LaTeX)…") { mathDialog(null) },
-            MenuItem("PDF / מצגת הרצאה…", separatorBefore = true) { pickPdf() },
-            MenuItem("הדבקה", enabled = canvas.canPaste, separatorBefore = true) { canvas.paste() },
-        ), minWidthDp = 200)
+            MenuItem("תמונה מהגלריה", glyph = Glyph.IMAGE) { pickImage() },
+            MenuItem("צילום תמונה", glyph = Glyph.CAMERA) { takePhoto() },
+            MenuItem("מדבקה…", glyph = Glyph.STICKER) { stickerPicker(anchor) },
+            MenuItem("פתק דביק…", glyph = Glyph.NOTE) { notePanel(anchor, null) },
+            MenuItem("תיבת טקסט", glyph = Glyph.TEXTBOX) { addTextBox() },
+            MenuItem("נוסחה / כימיה…", glyph = Glyph.FORMULA, sub = "LaTeX ו־\\ce{} לתגובות") { mathDialog(null) },
+            MenuItem("מצגת הרצאה / PDF…", glyph = Glyph.PDF, separatorBefore = true, sub = "כל שקף הופך לעמוד") { pickPdf() },
+            MenuItem("הדבקה", glyph = Glyph.PASTE, enabled = canvas.canPaste, separatorBefore = true) { canvas.paste() },
+        ), minWidthDp = 230)
     }
 
     private fun pickPdf() {
@@ -1396,15 +1416,14 @@ class MainActivity : Activity() {
     private fun showMoreMenu(anchor: View) {
         val p = Prefs(this)
         showMenu(anchor, listOf(
-            MenuItem("שינוי שם…") { renameDialog() },
-            MenuItem("תבנית נייר…") { showPaperDialog() },
-            MenuItem("צורות בהחזקת העט", checked = p.snapLines, separatorBefore = true) { p.snapLines = !p.snapLines; applyPrefs() },
-            MenuItem("חזרה אוטומטית מהמחק", checked = p.autoDeselectEraser) { p.autoDeselectEraser = !p.autoDeselectEraser; applyPrefs() },
-            MenuItem("אצבע כותבת", checked = p.fingerDraws) { p.fingerDraws = !p.fingerDraws; applyPrefs() },
-            MenuItem("סרגל כלים קבוע", checked = p.dockedToolbar) { p.dockedToolbar = !p.dockedToolbar; applyPrefs() },
-            MenuItem("גלילה מהירה (מטמון עמודים)", checked = p.pageCache) { p.pageCache = !p.pageCache; applyPrefs() },
-            MenuItem("נתוני עט", checked = showDiag) { showDiag = !showDiag; renderDiag() },
-            MenuItem("הגדרות…", separatorBefore = true) { startActivity(android.content.Intent(this, SettingsActivity::class.java)) },
+            MenuItem("שינוי שם…", glyph = Glyph.EDIT) { renameDialog() },
+            MenuItem("תבנית נייר…", glyph = Glyph.PAPER) { showPaperDialog() },
+            MenuItem("צורות בהחזקת העט", glyph = Glyph.SHAPES, checked = p.snapLines, separatorBefore = true) { p.snapLines = !p.snapLines; applyPrefs() },
+            MenuItem("חזרה אוטומטית מהמחק", glyph = Glyph.ERASER, checked = p.autoDeselectEraser) { p.autoDeselectEraser = !p.autoDeselectEraser; applyPrefs() },
+            MenuItem("אצבע כותבת", glyph = Glyph.FINGER, checked = p.fingerDraws) { p.fingerDraws = !p.fingerDraws; applyPrefs() },
+            MenuItem("סרגל כלים קבוע", glyph = Glyph.TOOLBAR, checked = p.dockedToolbar) { p.dockedToolbar = !p.dockedToolbar; applyPrefs() },
+            MenuItem("הגדרות…", glyph = Glyph.SETTINGS, separatorBefore = true) { startActivity(android.content.Intent(this, SettingsActivity::class.java)) },
+            MenuItem("נתוני עט", glyph = Glyph.PULSE, checked = showDiag) { showDiag = !showDiag; renderDiag() },
         ), minWidthDp = 240)
     }
 

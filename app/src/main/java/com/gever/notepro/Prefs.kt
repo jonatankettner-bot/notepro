@@ -13,10 +13,16 @@ class Prefs(ctx: Context) {
     var usePressure get() = b("usePressure", true); set(v) = set("usePressure", v)
     var usePrediction get() = b("usePrediction", true); set(v) = set("usePrediction", v)
     var fingerDraws get() = b("fingerDraws", false); set(v) = set("fingerDraws", v)
+    /** Finger double tap: "lasso" (toggle lasso / last tool), "undo", "off". */
+    var doubleTap get() = str("doubleTap", "lasso"); set(v) = putStr("doubleTap", v)
     var tapGestures get() = b("tapGestures", true); set(v) = set("tapGestures", v)
     /** Toolbar in a fixed strip above the page instead of floating over it. */
     var dockedToolbar get() = b("dockedToolbar", false); set(v) = set("dockedToolbar", v)
     var keepScreenOn get() = b("keepScreenOn", true); set(v) = set("keepScreenOn", v)
+    /** Highlighter: resting the pen straightens the stroke (like Notability). */
+    var hlStraighten get() = b("hlStraighten", true); set(v) = set("hlStraighten", v)
+    /** A note opens at the page and zoom where it was left. */
+    var reopenAtLast get() = b("reopenAtLast", true); set(v) = set("reopenAtLast", v)
     /** Per-page picture cache (smooth scrolling). */
     var pageCache get() = b("pageCache", true); set(v) = set("pageCache", v)
 
