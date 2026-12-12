@@ -471,13 +471,14 @@ class LibraryActivity : Activity() {
         if (!inNotes()) return
         for ((sec, label) in listOf(Section.All to "הכול", Section.Recent to "אחרונות", Section.Favorites to "מועדפים", Section.Unfiled to "ללא תיקייה")) {
             val on = section == sec
-            val tab = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setOnClickListener { go(sec) } }
-            tab.addView(TextView(this).apply {
+            // The underline is a bottom layer of the tab's own background, so it is exactly as wide as the tab.
+            val tab = TextView(this).apply {
                 text = label; textSize = 15f; setTextColor(if (on) ACCENT else SUB); typeface = if (on) Fonts.medium else Fonts.regular
-                setPadding(dp(14), 0, dp(14), dp(8))
-            })
-            tab.addView(View(this).apply { background = rounded(if (on) ACCENT else Color.TRANSPARENT, 2f) }, LinearLayout.LayoutParams(-1, dp(3)))
-            tabsRow.addView(tab, LinearLayout.LayoutParams(-2, -2))
+                gravity = Gravity.CENTER; setPadding(dp(14), 0, dp(14), dp(4)); setOnClickListener { go(sec) }
+                if (on) background = android.graphics.drawable.LayerDrawable(arrayOf(rounded(ACCENT, 2f))).apply {
+                    setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL); setLayerHeight(0, dp(3)) }
+            }
+            tabsRow.addView(tab, LinearLayout.LayoutParams(-2, -1))
         }
     }
 
