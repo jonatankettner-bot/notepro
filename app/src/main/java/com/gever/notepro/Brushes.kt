@@ -65,7 +65,7 @@ object Families {
 
     /** Family for a stored code. Built once and cached; an unknown or unbuildable code falls back to the pen. */
     fun of(code: Int): BrushFamily {
-        val c = code and 0xFFFF
+        val c = code and 0x3FFFF
         cache[c]?.let { return it }
         val built = runCatching { build(c) }.getOrNull()
         if (built == null) { cache[c] = pen; return pen }
@@ -103,7 +103,8 @@ object Families {
         if (tip == HlTip.DASHED || tip == HlTip.DOTTED) {
             // Separate marks ("particles") with gaps; dashes turn with the stroke like the library's dashed line.
             val t = if (tip == HlTip.DASHED)
-                dashed.coats[0].tip.toBuilder().setScaleX(1.3f).setScaleY(0.62f).setCornerRounding(0.25f).setParticleGapDistanceScale(1.6f).build()
+                // Each dash stands across the stroke, the long side across like a highlighter band (owner, 2026-12-12).
+                dashed.coats[0].tip.toBuilder().setScaleX(0.5f).setScaleY(1f).setCornerRounding(0.2f).setParticleGapDistanceScale(0.95f).build()
             else
                 BrushTip.builder().setScaleX(0.62f).setScaleY(0.62f).setCornerRounding(1f).setParticleGapDistanceScale(1.0f).build()
             return highlighter.toBuilder().setCoats(listOf(coat.toBuilder().setTip(t).build())).build()
@@ -129,7 +130,15 @@ object Families {
     }
 
     /** Fountain pen with its pressure amount ([press] as in [penCode]). */
-    fun fountainCode(press: Int = -1): Int = K_FOUNTAIN or pressBits(press)
+    fun fountainCode(press: Int = -1, angle: Int = FOUNTAIN_DEFAULT_ANGLE): Int {
+        val a = Math.round(angle.coerceIn(-90, 90) / 5f) * 5
+        val aBits = if (a == FOUNTAIN_DEFAULT_ANGLE) 0 else ((a + 90) / 5 + 1) shl 12     // 0 = the original 45° nib
+        return K_FOUNTAIN or pressBits(press) or aBits
+    }
+
+    /** The fountain nib's slant in the highlighter's terms (0 = upright, + = top leans right): the original nib. */
+    const val FOUNTAIN_DEFAULT_ANGLE = -45
+    private fun angleOf(code: Int): Int { val v = (code shr 12) and 0x3F; return if (v == 0) FOUNTAIN_DEFAULT_ANGLE else (v - 1) * 5 - 90 }
 
     // Pressure amount (owner, 2026-12-12): bits 8..11 = amount + 1 (0 = default). Only pressure kinds use them;
     // kind 15 (highlighter tips) has its own meaning for these bits.
@@ -155,7 +164,7 @@ object Families {
             K_PEN -> if (press >= 0) withPressure(pen, press) else pen
             K_MARKER -> marker; K_HIGHLIGHTER -> highlighter; K_DASHED -> dashed
             K_DOTTED -> dotted()
-            K_FOUNTAIN -> if (press >= 0) withPressure(fountain(), press) else fountain()
+            K_FOUNTAIN -> fountain(angleOf(code)).let { if (press >= 0) withPressure(it, press) else it }
             K_PENCIL -> pencil()
             in 7..10 -> rainbow(of(TYPE_KINDS[kind - 7] or pBits))
             in 11..14 -> glitter(of(TYPE_KINDS[kind - 11] or pBits))
@@ -194,8 +203,9 @@ object Families {
         BrushTip.builder().setCornerRounding(1f).setParticleGapDistanceScale(2.2f).build(), BrushPaint(), "np:dotted")
 
     /** Broad flat nib held at 45°: thick and thin strokes like a fountain / calligraphy pen. */
-    private fun fountain() = BrushFamily(
-        BrushTip.builder().setScaleX(1f).setScaleY(0.24f).setCornerRounding(0.4f).setRotationDegrees(45f)
+    private fun fountain(angle: Int = FOUNTAIN_DEFAULT_ANGLE) = BrushFamily(
+        // A thin upright nib turned by [angle] (same terms as the slanted highlighter; -45 = the original 45° nib).
+        BrushTip.builder().setScaleX(0.24f).setScaleY(1f).setCornerRounding(0.4f).setRotationDegrees(((angle % 180 + 180) % 180).toFloat())
             .setBehaviors(listOf(pressureTo(BrushBehavior.Target.SIZE_MULTIPLIER, 0.6f, 1.15f))).build(),
         BrushPaint(), "np:fountain")
 

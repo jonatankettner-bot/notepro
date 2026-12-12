@@ -289,7 +289,7 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
 
     private fun brush(): Brush = when (tool) {
         Tool.HIGHLIGHTER -> Brush.createWithColorIntArgb(Families.of(Families.hlCode(hlTip, hlAngle, hlStab)), hlColor, hlSize, 0.1f)
-        Tool.FOUNTAIN -> Brush.createWithColorIntArgb(Families.of(Families.fountainCode(pressAmount)), penColor, penSize, 0.05f)
+        Tool.FOUNTAIN -> Brush.createWithColorIntArgb(Families.of(Families.fountainCode(pressAmount, fountainAngle)), penColor, penSize, 0.05f)
         Tool.PENCIL -> Brush.createWithColorIntArgb(Families.of(Families.K_PENCIL), penColor, penSize, 0.05f)
         else -> {
             val type = if (penType == PenType.PRESSURE && !usePressure) PenType.MARKER else penType
@@ -334,6 +334,8 @@ class NoteCanvasView(ctx: Context) : FrameLayout(ctx) {
     var snapLines = true
     /** How much the width follows the pressure (pen and fountain pen): 0..10, -1 = the default pressure pen. */
     var pressAmount = -1
+    /** Fountain nib slant, −60..+60 (0 = upright, + = top leans right); −45 = the original nib. */
+    var fountainAngle = Families.FOUNTAIN_DEFAULT_ANGLE
     /** Highlighter: resting the pen straightens the stroke (owner, 2026-12-12). */
     var hlStraighten = true
 

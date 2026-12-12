@@ -435,6 +435,7 @@ class MainActivity : Activity() {
         canvas.penEffect = runCatching { PenEffect.valueOf(prefs.str("pen.effect", "NONE")) }.getOrDefault(PenEffect.NONE)
         canvas.stabilization = prefs.int("pen.stab", 0).coerceIn(0, 10)
         canvas.pressAmount = prefs.int("pen.press", -1).coerceIn(-1, 10)
+        canvas.fountainAngle = prefs.int("fountain.angle", Families.FOUNTAIN_DEFAULT_ANGLE).coerceIn(-60, 60)
         canvas.hlTip = runCatching { HlTip.valueOf(prefs.str("hl.tip", "SLANTED")) }.getOrDefault(HlTip.SLANTED)
         canvas.hlAngle = prefs.int("hl.angle", Families.HL_DEFAULT_ANGLE).coerceIn(-60, 60)
         canvas.hlStab = prefs.int("hl.stab", 0).coerceIn(0, 10)
@@ -634,6 +635,7 @@ class MainActivity : Activity() {
                 }
                 if (canvas.tool == Tool.PEN) { optionsRow.addView(vDivider()); optionsRow.addView(styleButton()) }
                 if (canvas.tool == Tool.HIGHLIGHTER) { optionsRow.addView(vDivider()); optionsRow.addView(hlStyleButton()) }
+                if (canvas.tool == Tool.FOUNTAIN) { optionsRow.addView(vDivider()); optionsRow.addView(fountainStyleButton()) }
             }
         }
     }
@@ -726,6 +728,27 @@ class MainActivity : Activity() {
                 prefs.putStr("hl.tip", tip.name); prefs.putInt("hl.angle", angle); prefs.putInt("hl.stab", stab)
                 prev.tip = tip; prev.angle = angle; prev.invalidate()
             }.show(b)
+        }
+        b.layoutParams = LinearLayout.LayoutParams(-2, dp(38)).apply { marginStart = dp(6); marginEnd = dp(4) }
+        return b
+    }
+
+    /** The fountain pen's "~ ⌄" button: shows the nib's slant, opens its style (slant + pressure). */
+    private fun fountainStyleButton(): View {
+        val b = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = pressable(this@MainActivity, 18f, 0xFFF1F3F6.toInt()); setPadding(dp(10), 0, dp(6), 0)
+            contentDescription = "סגנון העט הנובע"
+        }
+        val prev = HlTipPreview(this, HlTip.SLANTED, canvas.fountainAngle, fountainInk.color or 0xFF000000.toInt(), bandDp = 7f)
+        b.addView(prev, LinearLayout.LayoutParams(dp(46), dp(30)))
+        b.addView(android.widget.ImageView(this).apply { setImageResource(R.drawable.ic_expand_more); imageTintList = ColorStateList.valueOf(SUB) },
+            LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(2) })
+        b.setOnClickListener {
+            FountainStylePopover(this, canvas.fountainAngle, canvas.pressAmount, fountainInk.color,
+                onAngle = { a -> canvas.fountainAngle = a; prefs.putInt("fountain.angle", a); prev.angle = a; prev.invalidate() },
+                onPress = { v -> canvas.pressAmount = v; prefs.putInt("pen.press", v) },
+            ).show(b)
         }
         b.layoutParams = LinearLayout.LayoutParams(-2, dp(38)).apply { marginStart = dp(6); marginEnd = dp(4) }
         return b

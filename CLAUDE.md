@@ -253,5 +253,9 @@ drive it with `adb shell input tap/stylus swipe`, and check screens with `adb ex
   behaviour; slider + `PressurePreview` in the pen style popover).
 - Toolbar writing tools use our own drawn icons (`ToolIcon` / `ToolIconDrawable` in SideMenu.kt: ballpoint, fountain pen,
   pencil, chisel highlighter, block eraser, leaning 45°), set in `refresh()`; undo / redo stay auto-mirrored (RTL rule).
+- Dashed highlighter dashes stand across the stroke (tip scaleX 0.5 / scaleY 1, gap 0.95). Fountain pen nib slant
+  (owner, 2026-12-12): `FountainStylePopover` (HlStyle.kt) from the fountain's "~ ⌄" button, −60..+60 like the slanted
+  highlighter (prefs `fountain.angle`, default −45 = the original nib); `Families.fountainCode(press, angle)`, bits 12..17 =
+  (angle+90)/5+1, 0 = default; `Families.of` now masks 0x3FFFF.
 - Owner's lessons from real note-taking (Hebrew: priorities, shape-recognition bugs, chemistry tools wish list,
   performance target 0% janky frames): docs/lessons-he.md. Read it before planning the next feature.
