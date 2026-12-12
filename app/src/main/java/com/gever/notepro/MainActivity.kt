@@ -1025,6 +1025,9 @@ class MainActivity : Activity() {
             for (k in ks) grid.addView(cell(k))
             barRow.removeAllViews()
             bar.visibility = if (picked.isEmpty()) View.GONE else View.VISIBLE
+            (gridScroll.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val h = dp(if (picked.isEmpty()) 300 else 252); if (lp.height != h) { lp.height = h; gridScroll.layoutParams = lp }
+            }
             if (picked.isNotEmpty()) {
                 // One line (the popover has no room for two): the count, then the chips; it scrolls sideways if needed.
                 barRow.addView(TextView(this).apply {
@@ -1043,8 +1046,10 @@ class MainActivity : Activity() {
         }
         show()
         col.addView(chipScroll, LinearLayout.LayoutParams(dp(72 * 5), -2).apply { topMargin = dp(8); bottomMargin = dp(6) })
+        // The multi-select bar sits above the grid (owner, 2026-12-12 #2): at the bottom the popover's height cut its
+        // chips to empty outlines. While it shows, the grid gives up the same height, so the popover keeps its size.
+        col.addView(bar, LinearLayout.LayoutParams(dp(72 * 5), -2).apply { bottomMargin = dp(6) })
         col.addView(gridScroll, LinearLayout.LayoutParams(dp(72 * 5), dp(300)))
-        col.addView(bar, LinearLayout.LayoutParams(dp(72 * 5), -2).apply { topMargin = dp(6) })
         col.addView(TextView(this).apply { text = "מדבקות 3D: Fluent Emoji של Microsoft (רישיון MIT)"; textSize = 10f; setTextColor(SUB) },
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
         showPopover(anchor, col)
